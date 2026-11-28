@@ -15,24 +15,24 @@
 [socket-badge]: https://badge.socket.dev/npm/package/pastoralist/latest
 [socket-package]: https://socket.dev/npm/package/pastoralist
 
-Pastoralist keeps projects more secure while maintaining dependency overrides with clarity.
+Pastoralist gives you more control over your dependencies by giving you more control and security over them.
+It does this by managing your project's [overrides](https://docs.npmjs.com/cli/v11/configuring-npm/package-json/#overrides) with context.
+Pastoralist stores when overrides were added, why they are there, and what still depends on them.
 
-It tracks each override in an appendix: which packages depend on the override, when the overrides
-was first added to overrides, and if it can be removed.
-
-Packages you install bring dependencies of their own. 
+Packages you install bring dependencies of their own.
 Overrides let you set a different version of a package—for example, to address a security issue.
 
 ---
 
 ## Override Tracking
 
-With an existing `qs` override, running `pastoralist` adds this record:
+This project depends on `express`, which depends on `qs`. Running `npx pastoralist` adds the lines marked with `+`:
 
 ```diff
---- package.json
-+++ package.json
-@@ -5,5 +5,17 @@
+ {
+   "name": "shepherd-cli",
+   "dependencies": {
+     "express": "4.18.2"
    },
    "overrides": {
      "qs": "6.11.2"

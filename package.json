@@ -153,9 +153,6 @@
       "publish": false
     }
   },
-  "dependencies": {},
-  "peerDependencies": {},
-  "optionalDependencies": {},
   "pastoralist": {
     "appendix": {
       "get-uri@8.0.1>basic-ftp@6.2.1": {

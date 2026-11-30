@@ -729,6 +729,24 @@ test("Override Generation - should generate correct overrides for vulnerable pac
   assert.strictEqual(overrides[0].severity, "high");
 });
 
+test("Override Generation - should generate overrides for exclusive lower bound ranges", () => {
+  const checker = new SecurityChecker({ debug: false });
+  const alertFields = {
+    packageName: "payload",
+    currentVersion: "3.50.0",
+    vulnerableVersions: ">3.0.0 <3.90.0",
+    patchedVersion: "3.90.0",
+  };
+  const vulnerablePackages = [createAlert(alertFields)];
+
+  const latestVersions = new Map<string, string>();
+  const overrides = (checker as any).generateOverrides(vulnerablePackages, latestVersions);
+
+  assert.strictEqual(overrides.length, 1);
+  assert.strictEqual(overrides[0].packageName, "payload");
+  assert.strictEqual(overrides[0].toVersion, "3.90.0");
+});
+
 test("Override Generation - should not generate overrides for packages without fixes", () => {
   const checker = new SecurityChecker({ debug: false });
   const alertFields = Object.assign({}, { packageName: "vulnerable-package" }, NO_FIX_FIELDS);

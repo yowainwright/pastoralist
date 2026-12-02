@@ -141,21 +141,6 @@
     "node": ">=20.19.0"
   },
   "packageManager": "pnpm@12.5.1",
-  "release-it": {
-    "git": {
-      "commitMessage": "chore(release): ${version}",
-      "commitArgs": [
-        "--no-verify"
-      ],
-      "tagName": "v${version}"
-    },
-    "npm": {
-      "publish": false
-    }
-  },
-  "dependencies": {},
-  "peerDependencies": {},
-  "optionalDependencies": {},
   "pastoralist": {
     "appendix": {
       "get-uri@8.0.1>basic-ftp@6.2.1": {
@@ -190,6 +175,18 @@
           "addedDate": "2026-11-27T05:05:03.056Z"
         }
       }
+    }
+  },
+  "release-it": {
+    "git": {
+      "commitMessage": "chore(release): ${version}",
+      "commitArgs": [
+        "--no-verify"
+      ],
+      "tagName": "v${version}"
+    },
+    "npm": {
+      "publish": false
     }
   }
 }

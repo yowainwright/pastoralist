@@ -234,9 +234,19 @@ const isVersionInRangePart = (cleanVersion: string, vulnerableRange: string): bo
   return result;
 };
 
+const isVersionInSupportedRange = (version: string, vulnerableRange: string): boolean | null => {
+  const range = normalizeSecurityRange(vulnerableRange);
+  const canParse = isExactVersion(version) && isVersionRangeSupported(range);
+  if (!canParse) return null;
+  const vulnerable = satisfiesVersionRange(version, range, true);
+  return vulnerable;
+};
+
 export const isVersionVulnerable = (currentVersion: string, vulnerableRange: string): boolean => {
   try {
     const cleanVersion = currentVersion.replace(SECURITY_VERSION_PREFIX_PATTERN, "");
+    const supportedRange = isVersionInSupportedRange(cleanVersion, vulnerableRange);
+    if (supportedRange !== null) return supportedRange;
     const rangeParts = vulnerableRange
       .split(SECURITY_RANGE_OR_SEPARATOR)
       .map((part) => part.trim())

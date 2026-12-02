@@ -30,6 +30,7 @@ const {
   deduplicateAlerts,
   extractPackages,
   isVersionVulnerable,
+  isSecurityTargetSafe,
   findVulnerablePackages,
   computeVulnerabilityReduction,
   InteractiveSecurityManager,
@@ -1463,6 +1464,28 @@ test("isVersionVulnerable - matches any part of an OR range", () => {
 
 test("isVersionVulnerable - treats prerelease of bound as below it", () => {
   assert.strictEqual(isVersionVulnerable("1.2.3-beta.1", "<1.2.3"), true);
+});
+
+test("isVersionVulnerable - handles exclusive lower bounds", () => {
+  assert.strictEqual(isVersionVulnerable("3.50.0", "> 3.0.0, < 3.90.0"), true);
+  assert.strictEqual(isVersionVulnerable("3.50.0", ">3.0.0 <3.90.0"), true);
+  assert.strictEqual(isVersionVulnerable("3.0.0", ">3.0.0 <3.90.0"), false);
+  assert.strictEqual(isVersionVulnerable("3.90.0", ">3.0.0 <3.90.0"), false);
+  assert.strictEqual(isVersionVulnerable("5.10.9", "> 0, <= 5.10.9"), true);
+});
+
+test("isVersionVulnerable - agrees with isSecurityTargetSafe for exclusive lower bounds", () => {
+  const alert = makeAlert("payload", ">3.0.0 <3.90.0");
+  const vulnerable = isVersionVulnerable("3.50.0", alert.vulnerableVersions);
+  const safe = isSecurityTargetSafe("3.50.0", [alert]);
+  assert.strictEqual(vulnerable, !safe);
+});
+
+test("computeVulnerabilityReduction - keeps fixes for exclusive lower bound ranges", () => {
+  const alerts: SecurityAlert[] = [makeAlert("payload", ">3.0.0 <3.90.0")];
+  const result = computeVulnerabilityReduction("payload", "3.50.0", "3.90.0", alerts);
+  assert.strictEqual(result.skip, false);
+  assert.strictEqual(result.targetStillVulnerable, false);
 });
 
 const DEPENDABOT_PACKAGE = { ecosystem: "npm", name: "lodash" };

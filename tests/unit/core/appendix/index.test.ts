@@ -33,6 +33,8 @@ import type {
   SecurityOverrideDetail,
 } from "../../../../src/types";
 
+const unknownNestedParents = ["pg", "pg@^8", "@scope/parent@^1"];
+
 const writePackageFixture = (path: string, config: Record<string, unknown>): void => {
   writeFileSync(path, JSON.stringify(config));
 };
@@ -374,6 +376,96 @@ test("processOverrideEntry - nested override produces correct appendix", () => {
   const result = updateAppendix({ overrides, dependencies, packageName: "my-app" });
   const key = "body-parser@1.20.0";
   assert.notStrictEqual(result[key], undefined);
+});
+
+test("processOverrideEntry - nested override under a transitive parent produces appendix entry", () => {
+  const bodyParser = { bytes: "3.1.2" };
+  const overrides = { "body-parser": bodyParser };
+  const dependencies = { express: "4.21.2" };
+  const bodyParserParents = ["express"];
+  const bytesParents = ["body-parser"];
+  const dependencyGraph = { "body-parser": bodyParserParents, bytes: bytesParents };
+  const result = updateAppendix({ overrides, dependencies, dependencyGraph, packageName: "app" });
+  assert.strictEqual(result["bytes@3.1.2"]?.dependents?.app, "body-parser (nested override)");
+});
+
+test("processOverrideEntry - nested override under a versioned transitive parent key", () => {
+  const bodyParser = { bytes: "3.1.2" };
+  const overrides = { "body-parser@1.20.3": bodyParser };
+  const dependencies = { express: "4.21.2" };
+  const dependencyTree = { "body-parser": "1.20.3", bytes: "3.1.2" };
+  const result = updateAppendix({ overrides, dependencies, dependencyTree, packageName: "app" });
+  const expected = "body-parser@1.20.3 (nested override)";
+  assert.strictEqual(result["bytes@3.1.2"]?.dependents?.app, expected);
+});
+
+test("processOverrideEntry - nested override under a versioned direct parent key", () => {
+  const express = { bytes: "3.1.2" };
+  const overrides = { "express@^4": express };
+  const dependencies = { express: "4.21.2" };
+  const result = updateAppendix({ overrides, dependencies, packageName: "app" });
+  assert.strictEqual(result["bytes@3.1.2"]?.dependents?.app, "express@4.21.2 (nested override)");
+});
+
+test("processOverrideEntry - nested override under an unused parent is skipped", () => {
+  const pg = { "pg-types": "4.0.1" };
+  const overrides = { pg };
+  const dependencies = { express: "4.21.2" };
+  const bodyParserParents = ["express"];
+  const dependencyGraph = { "body-parser": bodyParserParents };
+  const result = updateAppendix({ overrides, dependencies, dependencyGraph, packageName: "app" });
+  assert.strictEqual(result["pg-types@4.0.1"], undefined);
+});
+
+unknownNestedParents.forEach((parent) => {
+  test(`processOverrideEntry - preserves unknown usage for nested parent ${parent}`, () => {
+    const nestedParent = { bytes: "3.1.2" };
+    const overrides = { [parent]: nestedParent };
+    const dependencies = { express: "4.21.2" };
+    const dependents = {};
+    const trackedDependencies = { dependents, complete: false };
+    const options = { overrides, dependencies, trackedDependencies, packageName: "app" };
+    const result = updateAppendix(options);
+    const expected = `${parent} (dependency usage unknown) (nested override)`;
+    assert.strictEqual(result["bytes@3.1.2"]?.dependents?.app, expected);
+  });
+});
+
+test("processOverrideEntry - retains a known nested parent when tracking is incomplete", () => {
+  const nestedParent = { bytes: "3.1.2" };
+  const overrides = { "@scope/parent@^1": nestedParent };
+  const dependencies = { express: "4.21.2" };
+  const parentDependents = ["express"];
+  const dependents = { "@scope/parent": parentDependents };
+  const trackedDependencies = { dependents, complete: false };
+  const options = { overrides, dependencies, trackedDependencies, packageName: "app" };
+  const result = updateAppendix(options);
+  assert.strictEqual(result["bytes@3.1.2"]?.dependents?.app, "@scope/parent@^1 (nested override)");
+});
+
+test("processOverrideEntry - retains a direct nested parent when tracking is incomplete", () => {
+  const nestedParent = { bytes: "3.1.2" };
+  const overrides = { "@scope/parent@^1": nestedParent };
+  const dependencies = { "@scope/parent": "1.2.3" };
+  const dependents = {};
+  const trackedDependencies = { dependents, complete: false };
+  const options = { overrides, dependencies, trackedDependencies, packageName: "app" };
+  const result = updateAppendix(options);
+  assert.strictEqual(
+    result["bytes@3.1.2"]?.dependents?.app,
+    "@scope/parent@1.2.3 (nested override)",
+  );
+});
+
+test("processOverrideEntry - skips an absent nested parent when tracking is complete", () => {
+  const nestedParent = { bytes: "3.1.2" };
+  const overrides = { "@scope/parent@^1": nestedParent };
+  const dependencies = { express: "4.21.2" };
+  const dependents = {};
+  const trackedDependencies = { dependents, complete: true };
+  const options = { overrides, dependencies, trackedDependencies, packageName: "app" };
+  const result = updateAppendix(options);
+  assert.strictEqual(result["bytes@3.1.2"], undefined);
 });
 
 test("processOverrideEntry - cache hit returns cached item", () => {

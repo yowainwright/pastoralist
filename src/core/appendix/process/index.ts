@@ -24,6 +24,8 @@ import {
   isNestedOverride,
   removeEmptyEntries,
   shouldWriteAppendix,
+  isResolvablePackageName,
+  parseOverridePackageName,
 } from "../utils";
 import {
   hasDependency,
@@ -50,11 +52,25 @@ const processSimpleOverride = (options: ProcessOverrideOptions): Appendix => {
   return result;
 };
 
+const describeNestedParent = (parentOverride: string, deps: Record<string, string>): string => {
+  if (hasDependency(deps, parentOverride)) {
+    const directParent = buildOverrideKey(parentOverride, deps[parentOverride]);
+    return directParent;
+  }
+  const name = parseOverridePackageName(parentOverride);
+  if (hasDependency(deps, name)) {
+    const directParent = buildOverrideKey(name, deps[name]);
+    return directParent;
+  }
+  return parentOverride;
+};
+
 const processNestedOverrideEntry = (options: ProcessOverrideOptions): Appendix => {
   const { override, overrideVersion = "", parentOverride = "" } = options;
   const { deps, appendix, cache } = options;
   const key = buildOverrideKey(override, overrideVersion);
-  const dependentValue = `${parentOverride}@${deps[parentOverride]} ${NESTED_OVERRIDE_LABEL}`;
+  const parentInfo = describeNestedParent(parentOverride, deps);
+  const dependentValue = `${parentInfo} ${NESTED_OVERRIDE_LABEL}`;
   const result = upsertAppendixItem(appendix, key, cache, () =>
     buildNestedAppendixItem(options, key, dependentValue),
   );
@@ -112,10 +128,20 @@ const createNestedOverrideEntryOptions = (
   return nestedOptions;
 };
 
+const isNestedParentUsed = (options: ProcessOverrideOptions): boolean => {
+  const { override, deps } = options;
+  if (hasDependency(deps, override)) return true;
+  const name = parseOverridePackageName(override);
+  if (hasDependency(deps, name)) return true;
+  if (!isResolvablePackageName(name)) return false;
+  const isUsedTransitively = !isUnusedSimpleOverride(options);
+  return isUsedTransitively;
+};
+
 const processNestedOverride = (options: ProcessOverrideOptions): Appendix => {
-  const { override, deps, appendix } = options;
-  const hasOverride = hasDependency(deps, override);
-  if (!hasOverride) return appendix;
+  const { appendix } = options;
+  const isParentUsed = isNestedParentUsed(options);
+  if (!isParentUsed) return appendix;
 
   const result = getNestedOverrideEntries(options).reduce(
     (updated, entry) =>

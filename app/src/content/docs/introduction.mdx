@@ -57,22 +57,18 @@ provider when scanning is enabled and requires no token.
 
 ## Start Here
 
+From your project root:
+
 ```bash
-npm install pastoralist --save-dev
-npx pastoralist init
+npm install pastoralist --global
+pastoralist
 ```
 
-Then add it to `postinstall`:
+Pastoralist records what uses your existing overrides.
 
-```json title="package.json" {3}
-{
-  "scripts": {
-    "postinstall": "pastoralist"
-  }
-}
-```
+See the [setup guide](/docs/setup) for previews, install hooks, and workspaces.
 
-Continue with the [setup guide](/docs/setup), or try a sandbox:
+Or try a sandbox:
 
 <a
   href="https://stackblitz.com/github/yowainwright/pastoralist/tree/main/tests/sandboxes/basic-overrides?title=Pastoralist%20Basic%20Overrides&file=README.md&startScript=demo&view=editor"

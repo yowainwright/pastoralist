@@ -91,22 +91,18 @@ provider when scanning is enabled and requires no token.
 
 ## Start Here
 
+From your project root:
+
 ```bash
-npm install pastoralist --save-dev
-npx pastoralist init
+npm install pastoralist --global
+pastoralist
 ```
 
-Then add it to `postinstall`:
+Pastoralist records what uses your existing overrides.
 
-```json title="package.json" {3}
-{
-  "scripts": {
-    "postinstall": "pastoralist"
-  }
-}
-```
+See the [setup guide](/docs/setup) for previews, install hooks, and workspaces.
 
-Continue with the [setup guide](/docs/setup), or try a sandbox:
+Or try a sandbox:
 
 ---
 
@@ -116,24 +112,29 @@ Continue with the [setup guide](/docs/setup), or try a sandbox:
 
 ## Install
 
-<p id="add-project-setup">Install Pastoralist as a dev dependency in your project.</p>
+<p id="add-project-setup">From your project root:</p>
+
+```bash
+npm install pastoralist --global
+pastoralist
+```
+
+Pastoralist records what uses your existing overrides.
+
+### Project Installation
+
+To install Pastoralist as a dev dependency instead, choose your package manager:
 
 ```bash
 npm install pastoralist --save-dev
-```
-
-Other package managers work too:
-
-```bash
 pnpm add pastoralist --save-dev
 yarn add pastoralist --dev
 bun add pastoralist --dev
 ```
 
-For a global CLI, install with npm or Homebrew:
+Homebrew is another option for the global CLI:
 
 ```bash
-npm install --global pastoralist
 brew install yowainwright/tap/pastoralist
 ```
 
@@ -142,14 +143,13 @@ brew install yowainwright/tap/pastoralist
 <p id="start-read-only">From your project root, preview what Pastoralist would change.</p>
 
 ```bash
-npx pastoralist doctor
+pastoralist doctor
 ```
 
-To save workspace and security settings, run guided setup before updating the appendix.
+Guided setup is optional. Use it to configure workspaces and security checks.
 
 ```bash
-npx pastoralist init # Opens guided setup for this project.
-npx pastoralist # Updates the override appendix.
+pastoralist init # Opens guided setup for this project.
 ```
 
 ## Add Agent Setup
@@ -157,12 +157,12 @@ npx pastoralist # Updates the override appendix.
 Install the bundled skill to give coding agents the project's override tracking commands.
 
 ```bash
-npx pastoralist init agent-skill
+pastoralist init agent-skill
 ```
 
 ## Add The Install Hook
 
-To update tracking after dependency installs, add a postinstall hook:
+With Pastoralist installed as a project dependency, add a postinstall hook to update tracking after installs:
 
 ```json title="package.json" {3}
 {
@@ -175,7 +175,7 @@ To update tracking after dependency installs, add a postinstall hook:
 Pastoralist can add that hook automatically:
 
 ```bash
-npx pastoralist --setup-hook
+pastoralist --setup-hook
 ```
 
 ## Verify Changes
@@ -183,16 +183,16 @@ npx pastoralist --setup-hook
 <p id="verify">Preview the changes before applying them locally or in CI.</p>
 
 ```bash
-npx pastoralist --dry-run # Previews the appendix update.
-npx pastoralist --dry-run --summary # Adds a summary of the proposed changes.
-npx pastoralist --dry-run --quiet --checkSecurity --strict # Exits with an error if the security scan fails or finds vulnerabilities.
+pastoralist --dry-run # Previews the appendix update.
+pastoralist --dry-run --summary # Adds a summary of the proposed changes.
+pastoralist --dry-run --quiet --checkSecurity --strict # Exits with an error if the security scan fails or finds vulnerabilities.
 ```
 
 Preview unused override removal before applying it:
 
 ```bash
-npx pastoralist --remove-unused --dry-run
-npx pastoralist --remove-unused
+pastoralist --remove-unused --dry-run
+pastoralist --remove-unused
 ```
 
 ## Add CI

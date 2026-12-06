@@ -10,6 +10,7 @@ import type {
   LedgerReason,
 } from "../../../types";
 import { resolveJSON, jsonCache } from "../../package";
+import { getDependencyUsage } from "../../dep-tracker";
 import type {
   ProcessOverrideOptions,
   AppendixUpdateOptions,
@@ -18,12 +19,15 @@ import type {
   PackageAppendixArgs,
 } from "./types";
 import { NESTED_OVERRIDE_LABEL } from "./constants";
+import { UNKNOWN_DEPENDENCY_LABEL } from "../constants";
 import {
   mergeOverrideReasons,
   createSecurityLedger,
   isNestedOverride,
   removeEmptyEntries,
   shouldWriteAppendix,
+  isResolvablePackageName,
+  parseOverridePackageName,
 } from "../utils";
 import {
   hasDependency,
@@ -50,11 +54,27 @@ const processSimpleOverride = (options: ProcessOverrideOptions): Appendix => {
   return result;
 };
 
+const describeNestedParent = (options: ProcessOverrideOptions): string => {
+  const { parentOverride = "", deps, trackedDependencies: tracking } = options;
+  const name = parseOverridePackageName(parentOverride);
+  const directName = hasDependency(deps, parentOverride) ? parentOverride : name;
+  if (hasDependency(deps, directName)) {
+    const directParent = buildOverrideKey(directName, deps[directName]);
+    return directParent;
+  }
+  const usage = tracking && getDependencyUsage(name, tracking);
+  if (usage === "unknown") {
+    const parentInfo = `${parentOverride} ${UNKNOWN_DEPENDENCY_LABEL}`;
+    return parentInfo;
+  }
+  return parentOverride;
+};
+
 const processNestedOverrideEntry = (options: ProcessOverrideOptions): Appendix => {
-  const { override, overrideVersion = "", parentOverride = "" } = options;
-  const { deps, appendix, cache } = options;
+  const { override, overrideVersion = "", appendix, cache } = options;
   const key = buildOverrideKey(override, overrideVersion);
-  const dependentValue = `${parentOverride}@${deps[parentOverride]} ${NESTED_OVERRIDE_LABEL}`;
+  const parentInfo = describeNestedParent(options);
+  const dependentValue = `${parentInfo} ${NESTED_OVERRIDE_LABEL}`;
   const result = upsertAppendixItem(appendix, key, cache, () =>
     buildNestedAppendixItem(options, key, dependentValue),
   );
@@ -112,10 +132,20 @@ const createNestedOverrideEntryOptions = (
   return nestedOptions;
 };
 
+const shouldIncludeNestedParent = (options: ProcessOverrideOptions): boolean => {
+  const { override, deps } = options;
+  if (hasDependency(deps, override)) return true;
+  const name = parseOverridePackageName(override);
+  if (hasDependency(deps, name)) return true;
+  if (!isResolvablePackageName(name)) return false;
+  const shouldIncludeParent = !isUnusedSimpleOverride(options);
+  return shouldIncludeParent;
+};
+
 const processNestedOverride = (options: ProcessOverrideOptions): Appendix => {
-  const { override, deps, appendix } = options;
-  const hasOverride = hasDependency(deps, override);
-  if (!hasOverride) return appendix;
+  const { appendix } = options;
+  const shouldIncludeParent = shouldIncludeNestedParent(options);
+  if (!shouldIncludeParent) return appendix;
 
   const result = getNestedOverrideEntries(options).reduce(
     (updated, entry) =>

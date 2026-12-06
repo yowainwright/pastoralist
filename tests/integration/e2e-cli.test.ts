@@ -12,7 +12,8 @@ import type {
 import * as packageJSON from "../../src/core/package";
 import { clearOSVCache } from "../../src/core/security/providers/osv";
 import { clearRegistryCache } from "../../src/utils/npm";
-import { clearConfigCache } from "../../src/config";
+import { clearConfigCache, loadCliConfig, loadConfigWithSource } from "../../src/config";
+import { buildMergedOptions } from "../../src/cli/security";
 import type { NpmPackageEntry } from "../../src/mgrs/npm/types";
 import { parsePnpmWorkspaceOverrides } from "../../src/core/overrides";
 
@@ -673,6 +674,84 @@ afterEach(() => {
     rmSync(TEST_DIR, { recursive: true, force: true });
   }
   mock.restore();
+});
+
+const { resolveJSON } = packageJSON;
+const CONFIG_PRECEDENCE_DEPS = {
+  resolveJSON,
+  loadConfigWithSource,
+  buildMergedOptions,
+};
+const PACKAGE_PRECEDENCE_SECURITY = { enabled: false, provider: "github", strict: false };
+const PACKAGE_PRECEDENCE_SETTINGS = { security: PACKAGE_PRECEDENCE_SECURITY };
+const PACKAGE_PRECEDENCE_MANIFEST = {
+  name: "config-precedence",
+  version: "1.0.0",
+  pastoralist: PACKAGE_PRECEDENCE_SETTINGS,
+};
+const FILE_PRECEDENCE_SECURITY = { enabled: true, provider: "npm", strict: true };
+const FILE_PRECEDENCE_SETTINGS = { security: FILE_PRECEDENCE_SECURITY };
+const CLI_PRECEDENCE_OPTIONS = {
+  checkSecurity: false,
+  securityProvider: "osv",
+  strict: false,
+} as const;
+const DEFAULT_PRECEDENCE_OPTIONS = {};
+const CONFIG_PRECEDENCE_CASES = [
+  {
+    name: "config file overrides package.json",
+    options: DEFAULT_PRECEDENCE_OPTIONS,
+    enabled: true,
+    provider: "npm",
+  },
+  {
+    name: "command options override config files including explicit false",
+    options: CLI_PRECEDENCE_OPTIONS,
+    enabled: false,
+    provider: "osv",
+  },
+];
+
+CONFIG_PRECEDENCE_CASES.forEach(({ name, options: cliOptions, enabled, provider }) => {
+  test(`configuration precedence: ${name}`, async () => {
+    const path = createFixture("config-precedence", PACKAGE_PRECEDENCE_MANIFEST);
+    const configPath = join(dirname(path), ".pastoralistrc.json");
+    writeFileSync(configPath, JSON.stringify(FILE_PRECEDENCE_SETTINGS));
+    const options = Object.assign({ path }, cliOptions);
+    const { mergedOptions } = await loadCliConfig(options, options, CONFIG_PRECEDENCE_DEPS);
+    assert.strictEqual(mergedOptions.checkSecurity, enabled);
+    assert.strictEqual(mergedOptions.securityProvider, provider);
+    assert.strictEqual(mergedOptions.strict, enabled);
+  });
+});
+
+const CHECK_SECURITY_ENABLED = { checkSecurity: true };
+const CHECK_SECURITY_DISABLED = { checkSecurity: false };
+const SECURITY_ENABLED = { enabled: true };
+const SECURITY_DISABLED = { enabled: false };
+const NESTED_SECURITY_ENABLED = { security: SECURITY_ENABLED };
+const NESTED_SECURITY_DISABLED = { security: SECURITY_DISABLED };
+const SECURITY_ALIAS_CASES = [
+  ["top-level true", NESTED_SECURITY_DISABLED, CHECK_SECURITY_ENABLED, true],
+  ["top-level false", NESTED_SECURITY_ENABLED, CHECK_SECURITY_DISABLED, false],
+  ["nested true", CHECK_SECURITY_DISABLED, NESTED_SECURITY_ENABLED, true],
+  ["nested false", CHECK_SECURITY_ENABLED, NESTED_SECURITY_DISABLED, false],
+] as const;
+
+SECURITY_ALIAS_CASES.forEach(([name, packageSettings, fileSettings, enabled]) => {
+  test(`configuration precedence: security aliases honor external ${name}`, async () => {
+    const manifest = { name: "security-alias", version: "1.0.0", pastoralist: packageSettings };
+    const path = createFixture("security-alias", manifest);
+    const configPath = join(dirname(path), ".pastoralistrc.json");
+    writeFileSync(configPath, JSON.stringify(fileSettings));
+    const options = { path };
+    const loaded = await loadCliConfig(options, options, CONFIG_PRECEDENCE_DEPS);
+    assert.strictEqual(loaded.mergedOptions.checkSecurity, enabled);
+    const cliEnabled = !enabled;
+    const cliOptions = { path, checkSecurity: cliEnabled };
+    const overridden = await loadCliConfig(cliOptions, cliOptions, CONFIG_PRECEDENCE_DEPS);
+    assert.strictEqual(overridden.mergedOptions.checkSecurity, cliEnabled);
+  });
 });
 
 const singleOverrideDependencies = {

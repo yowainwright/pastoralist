@@ -3,8 +3,9 @@ title: Configuration
 description: Learn how to configure Pastoralist using config files or package.json
 ---
 
-CLI flags take precedence over `package.json` settings, which take precedence
-over external config files. Security settings are deep merged across sources.
+CLI flags take precedence over external config files, which take precedence
+over `package.json` settings. Security settings are deep merged across sources.
+Within one source, `security.enabled` takes precedence over `checkSecurity`.
 
 ## Configuration Files
 
@@ -86,11 +87,15 @@ export default {
 ## Configuration Priority
 
 When both external config files and `package.json` configuration exist,
-Pastoralist merges them and lets `package.json` take precedence:
+Pastoralist merges them and lets the external config file take precedence:
 
-1. **External config** provides base settings
-2. **`package.json`** overrides top-level fields
-3. **Nested objects** (like `security`) are deep merged
+1. **`package.json`** provides base settings
+2. **External config** overrides those settings
+3. **CLI options** override config file settings, including explicit `false` values
+
+Nested objects (like `security`) are deep merged. Appendix records with the same
+key must belong to the same ecosystem; conflicting npm and PyPI records are
+rejected. Use a separate `appendixSource` for each ecosystem when keys overlap.
 
 ### Example: Config Merging
 
@@ -126,8 +131,9 @@ Effective configuration:
   "checkSecurity": true,
   "depPaths": "workspace",
   "security": {
+    "enabled": true,
     "provider": "osv",
-    "severityThreshold": "high"
+    "severityThreshold": "medium"
   }
 }
 ```

@@ -199,6 +199,7 @@ const mergeAppendixEntry = (
 ): AppendixItem => {
   const existingItem = external?.[key];
   if (!existingItem) return value;
+  assertMatchingAppendixEcosystem(key, existingItem, value);
 
   const dependents = mergeDependents(existingItem, value);
   const patches = mergePatches(existingItem, value);
@@ -207,6 +208,20 @@ const mergeAppendixEntry = (
   const appendixEntry: AppendixItem = { dependents, patches, ledger };
   if (ecosystem) appendixEntry.ecosystem = ecosystem;
   return appendixEntry;
+};
+
+const assertMatchingAppendixEcosystem = (
+  key: string,
+  existing: AppendixItem,
+  incoming: AppendixItem,
+): void => {
+  const existingEcosystem = existing.ecosystem ?? "npm";
+  const incomingEcosystem = incoming.ecosystem ?? "npm";
+  const matchesEcosystem = existingEcosystem === incomingEcosystem;
+  if (matchesEcosystem) return;
+  throw new Error(
+    `Appendix key belongs to another ecosystem: ${key}. Use a separate appendixSource.`,
+  );
 };
 
 const mergePackageAppendix = (external: ConfigAppendix, packageJson: ConfigAppendix) => {
@@ -226,19 +241,32 @@ const deepMergeAppendix = (external: ConfigAppendix, packageJson: ConfigAppendix
 };
 
 export const mergeConfigs = (
-  external: PastoralistConfig | undefined,
-  local: PastoralistConfig | undefined,
+  base: PastoralistConfig | undefined,
+  override: PastoralistConfig | undefined,
 ): PastoralistConfig | undefined => {
-  if (!external) return local;
-  if (!local) return external;
-  const appendix = deepMergeAppendix(external.appendix, local.appendix);
-  const overridePaths = Object.assign({}, external.overridePaths, local.overridePaths);
-  const resolutionPaths = Object.assign({}, external.resolutionPaths, local.resolutionPaths);
-  const security = Object.assign({}, external.security, local.security);
-  const bestCase = mergeBestCaseConfig(external, local);
+  if (!base) return override;
+  if (!override) return base;
+  const appendix = deepMergeAppendix(base.appendix, override.appendix);
+  const overridePaths = Object.assign({}, base.overridePaths, override.overridePaths);
+  const resolutionPaths = Object.assign({}, base.resolutionPaths, override.resolutionPaths);
+  const security = mergeSecurityConfig(base, override);
+  const bestCase = mergeBestCaseConfig(base, override);
   const fields = { appendix, overridePaths, resolutionPaths, security, bestCase };
-  const configs = Object.assign({}, external, local, fields);
+  const configs = Object.assign({}, base, override, fields);
   return configs;
+};
+
+const mergeSecurityConfig = (base: PastoralistConfig, override: PastoralistConfig) => {
+  const baseEnabled = resolveSecurityEnabled(base.security?.enabled, base.checkSecurity);
+  const overrideEnabled = resolveSecurityEnabled(
+    override.security?.enabled,
+    override.checkSecurity,
+  );
+  const enabled = overrideEnabled ?? baseEnabled;
+  const security = Object.assign({}, base.security, override.security);
+  if (enabled === undefined) return security;
+  const resolved = Object.assign({}, security, { enabled });
+  return resolved;
 };
 
 const mergeBestCaseConfig = (
@@ -285,7 +313,7 @@ export const loadConfigWithSource = async (
   if (cached) return cached;
 
   const external = await loadExternalConfigWithSource(root, validate);
-  const merged = mergeConfigs(external.config, packageJsonConfig);
+  const merged = mergeConfigs(packageJsonConfig, external.config);
   const appendixTarget = resolveAppendixTarget(merged, external.source, root);
   const config = mergeTargetAppendix(merged, external.source, appendixTarget);
   const { source } = external;

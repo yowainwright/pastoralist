@@ -236,6 +236,70 @@ test("mergeConfigs - should override base with override", () => {
   assert.strictEqual(result.security?.enabled, true);
 });
 
+const PACKAGE_EXCLUDE_PACKAGES = ["legacy"];
+const PACKAGE_SECURITY = {
+  provider: "github",
+  strict: true,
+  excludePackages: PACKAGE_EXCLUDE_PACKAGES,
+} as const;
+const FILE_SECURITY = { provider: "npm", strict: false };
+const PACKAGE_SEARCH = { beamWidth: 16, maxEvaluations: 500 };
+const FILE_SEARCH = { beamWidth: 8 };
+const PACKAGE_BEST_CASE = { enabled: true, search: PACKAGE_SEARCH };
+const FILE_BEST_CASE = { enabled: false, search: FILE_SEARCH };
+const PACKAGE_SETTINGS = {
+  checkSecurity: true,
+  depPaths: PACKAGE_DEP_PATHS,
+  security: PACKAGE_SECURITY,
+  bestCase: PACKAGE_BEST_CASE,
+};
+const FILE_SETTINGS = {
+  checkSecurity: false,
+  depPaths: APP_DEP_PATHS,
+  security: FILE_SECURITY,
+  bestCase: FILE_BEST_CASE,
+};
+
+test("loadConfig - config files override package.json settings while retaining other fields", async () => {
+  await withTestDir(async () => {
+    writeConfigFile(".pastoralistrc.json", JSON.stringify(FILE_SETTINGS));
+    const config = await loadConfig(testDir, PACKAGE_SETTINGS);
+    assert.strictEqual(config?.checkSecurity, false);
+    assert.deepStrictEqual(config?.depPaths, APP_DEP_PATHS);
+    const excludePackages = ["legacy"];
+    const security = { enabled: false, provider: "npm", strict: false, excludePackages };
+    const search = { beamWidth: 8, maxEvaluations: 500 };
+    const bestCase = { enabled: false, search };
+    assert.deepStrictEqual(config?.security, security);
+    assert.deepStrictEqual(config?.bestCase, bestCase);
+  });
+});
+
+const COLLISION_KEY = "markdown@>=3.0.0";
+const PYTHON_LEDGER = { addedDate: "2026-01-01", reason: "Python compatibility", keep: true };
+const NPM_LEDGER = { addedDate: "2026-02-01", reason: "Node compatibility" };
+const PYTHON_ENTRY = { ecosystem: "PyPI", ledger: PYTHON_LEDGER } as const;
+const NPM_ENTRY = { ecosystem: "npm", ledger: NPM_LEDGER } as const;
+const LEGACY_NPM_ENTRY = { ledger: NPM_LEDGER };
+const COLLIDING_ENTRIES = [
+  [NPM_ENTRY, PYTHON_ENTRY],
+  [PYTHON_ENTRY, NPM_ENTRY],
+  [LEGACY_NPM_ENTRY, PYTHON_ENTRY],
+  [PYTHON_ENTRY, LEGACY_NPM_ENTRY],
+] as const;
+
+COLLIDING_ENTRIES.forEach(([baseEntry, overrideEntry], index) => {
+  test(`mergeConfigs - rejects conflicting ecosystem records across sources (${index})`, () => {
+    const baseAppendix = { [COLLISION_KEY]: baseEntry };
+    const overrideAppendix = { [COLLISION_KEY]: overrideEntry };
+    const base = { appendix: baseAppendix };
+    const override = { appendix: overrideAppendix };
+    const before = structuredClone([base, override]);
+    assert.throws(() => mergeConfigs(base, override), /another ecosystem.*separate appendixSource/);
+    assert.deepStrictEqual([base, override], before);
+  });
+});
+
 test("mergeConfigs - deep merges best-case search tuning", () => {
   const baseSearch = { exactStateLimit: 256, beamWidth: 16 };
   const riskAggregation = "both" as const;

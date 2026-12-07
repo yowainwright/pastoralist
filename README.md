@@ -105,8 +105,9 @@ See the [Node.js API reference](https://jeffry.in/pastoralist/docs/api-reference
 | yarn            | `resolutions` in `package.json`                                                                        |
 | bun             | `overrides` in `package.json`                                                                          |
 | uv              | `tool.uv.override-dependencies` in `pyproject.toml`                                                    |
+| PDM             | `tool.pdm.resolution.overrides` in `pyproject.toml`                                                    |
 
-For example, preview tracking in a standalone uv project:
+For example, preview tracking in a standalone uv or PDM project:
 
 ```sh
 pastoralist --path pyproject.toml --dry-run

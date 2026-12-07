@@ -41,8 +41,9 @@ summary mode and does not modify `package.json`.
 > Type: **`string`**
 > Default: auto-detect the project manifest
 
-Select a `package.json` or uv `pyproject.toml`. If the directory contains both
-a JavaScript project and a uv project, pass the path to the one you want to track.
+Select a `package.json` or uv/PDM `pyproject.toml`. If the directory contains both
+a JavaScript project and a Python project, pass the path to the one you want to track.
+If uv and PDM both claim the Python manifest, Pastoralist reports an ambiguity before writing.
 
 Alias: `-p`.
 
@@ -579,9 +580,25 @@ log.error("unexpected error", "method-name", { error: new Error("Example failure
 | Yarn            | `resolutions` in `package.json`                                             |
 | Bun             | `overrides` in `package.json`                                               |
 | uv              | `tool.uv.override-dependencies` in `pyproject.toml`                         |
+| PDM             | `tool.pdm.resolution.overrides` in `pyproject.toml`                         |
 
 In a standalone uv project, Pastoralist tracks global overrides and uses
 `uv.lock` to identify which packages depend on them.
+
+Standalone PDM projects support manifest-defined overrides and `pdm.lock` format
+`4.6.0`, verified with PDM `2.29.8`. PDM values retain their original version or URL
+syntax. Normalized package names must be unique.
+
+Both Python managers write the appendix to `.pastoralistrc` without requiring
+`package.json`, and preserve native files. Lock evidence is reported as unverified;
+missing, unsupported, and ambiguous dependency references cannot prove an override
+unused. PDM leaves conditional paths unresolved when Python marker compatibility
+cannot be proved, and does not choose among ambiguous locked package instances.
+Version constraints use PEP 440 semantics; native overrides supersede original
+constraints when matching locked packages. Unsupported individual requirements
+leave other dependency evidence available. Workspace projects, dependency-group includes, `pylock.toml`,
+CLI override files, security operations, and override removal are not supported by
+the initial PDM integration.
 
 ```bash
 pastoralist --path pyproject.toml --dry-run # Previews the uv override appendix.

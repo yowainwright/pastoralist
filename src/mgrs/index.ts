@@ -10,12 +10,8 @@ import { pnpm } from "./pnpm";
 import { yarn } from "./yarn";
 
 const managers: Record<PackageManager, JsManager> = { bun, npm, pnpm, yarn };
+
 const log = logger({ file: "mgrs/index.ts", isLogging: IS_DEBUGGING });
-
-export const getJsManager = (name: PackageManager): JsManager => managers[name];
-
-const hasFile = (root: string, files: readonly string[]): boolean =>
-  files.some((file) => existsSync(resolve(root, file)));
 
 export const detectPackageManager = (root: string = process.cwd()): PackageManager => {
   const match = DETECTION_ORDER.find((name) => hasFile(root, getJsManager(name).detectFiles));
@@ -34,3 +30,8 @@ export const getFullDependencyCount = (root: string = "./"): number => {
   const count = getJsManager(match).countPackages(root);
   return count;
 };
+
+export const getJsManager = (name: PackageManager): JsManager => managers[name];
+
+const hasFile = (root: string, files: readonly string[]): boolean =>
+  files.some((file) => existsSync(resolve(root, file)));

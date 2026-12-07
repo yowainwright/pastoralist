@@ -1,4 +1,9 @@
 services:
+  e2e-pdm:
+    build:
+      context: ../..
+      dockerfile: tests/e2e/Dockerfile.pdm
+
   e2e-python:
     build:
       context: ../..

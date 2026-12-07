@@ -14,7 +14,7 @@ import type {
   WriteResultContext,
 } from "../../types";
 import { logger } from "../../observability";
-import { assertUvTrackingOptions } from "../../mgrs/uv";
+import { assertPythonTrackingOptions } from "../../mgrs/py";
 import { pick } from "../../utils";
 import {
   clearDependencyGraphCache,
@@ -397,7 +397,7 @@ const tagAppendix = (appendix: Appendix, ecosystem: AppendixItem["ecosystem"]): 
 
 const getLegacyUvEntries = (ctx: UpdateContext, fresh: Appendix): Appendix | undefined => {
   const { nativeProject, appendixEcosystem, path, root, appendixTarget } = ctx.options;
-  const usesImplicitNativeEcosystem = nativeProject && !appendixEcosystem;
+  const usesImplicitNativeEcosystem = nativeProject?.manager === "uv" && !appendixEcosystem;
   if (!usesImplicitNativeEcosystem) return undefined;
   const hasTaggedEntries = Object.values(ctx.existingAppendix ?? {}).some((item) => item.ecosystem);
   if (hasTaggedEntries) return undefined;
@@ -674,14 +674,15 @@ const resolveRemovalDependencyGraph = (ctx: UpdateContext): UpdateContext => {
   return removalDependencyGraph;
 };
 
-const assertNoAppendixCollision = ({ appendix, foreignAppendix }: UpdateContext): void => {
+const assertNoAppendixCollision = ({ appendix, foreignAppendix, options }: UpdateContext): void => {
   const hasSharedEntries = appendix && foreignAppendix;
   if (!hasSharedEntries) return;
   const collision = Object.keys(foreignAppendix).find((key) => Object.hasOwn(appendix, key));
   if (!collision) return;
   if (!foreignAppendix[collision].ecosystem) {
+    const manager = options.nativeProject?.manager ?? "Python";
     throw new Error(
-      `Untagged appendix entry ${collision} matches a uv override. Set its ecosystem to "PyPI" if it belongs to uv, or use a separate appendixSource.`,
+      `Untagged appendix entry ${collision} matches a ${manager} override. Set its ecosystem to "PyPI" if it belongs to ${manager}, or use a separate appendixSource.`,
     );
   }
   throw new Error(
@@ -984,7 +985,7 @@ const logUpdateComplete = (ctx: UpdateContext): void => {
 };
 
 export const update = (options: Options): UpdateContext => {
-  if (options.nativeProject) assertUvTrackingOptions(options);
+  if (options.nativeProject) assertPythonTrackingOptions(options);
   if (options?.clearCache === true) clearUpdateCaches();
 
   const runtime = createUpdateRuntime(options);

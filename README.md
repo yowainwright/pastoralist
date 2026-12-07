@@ -102,8 +102,8 @@ See the [Node.js API reference](https://jeffry.in/pastoralist/docs/api-reference
 | Package manager | Where Pastoralist reads overrides                                                                      |
 | --------------- | ------------------------------------------------------------------------------------------------------ |
 | pnpm            | `overrides` in `pnpm-workspace.yaml` (the default for pnpm 11+), or `pnpm.overrides` in `package.json` |
-| Yarn            | `resolutions` in `package.json`                                                                        |
-| Bun             | `overrides` in `package.json`                                                                          |
+| yarn            | `resolutions` in `package.json`                                                                        |
+| bun             | `overrides` in `package.json`                                                                          |
 | uv              | `tool.uv.override-dependencies` in `pyproject.toml`                                                    |
 
 For example, preview tracking in a standalone uv project:

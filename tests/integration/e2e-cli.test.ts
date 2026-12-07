@@ -35,6 +35,34 @@ const createUvFixture = () => {
   return fixture;
 };
 
+const writeUvFixture = (
+  fixture: ReturnType<typeof createUvFixture>,
+  manifest: string,
+  lock: string,
+) => {
+  writeFileSync(fixture.path, manifest);
+  writeFileSync(fixture.lockPath, lock);
+  const updated = Object.assign({}, fixture, { manifest, lock });
+  return updated;
+};
+
+const createUvLegacyGroupFixture = () => {
+  const fixture = createUvFixture();
+  const dependency = 'dependencies = ["requests==2.32.3"]';
+  const requirements = fixture.manifest.replace(dependency, "dependencies = []");
+  const uvSettings = '[tool.uv]\ndev-dependencies = ["requests==2.32.3"]';
+  const manifest = requirements.replace("[tool.uv]", uvSettings);
+  const rootDependencies = 'dependencies = [\n    { name = "requests" },\n]';
+  const devDependencies = '[package.dependency-groups]\ndev = [{ name = "requests" }]';
+  const grouped = fixture.lock.replace(rootDependencies, devDependencies);
+  const rootMetadata = 'requires-dist = [{ name = "requests", specifier = "==2.32.3" }]';
+  const devMetadata =
+    '[package.metadata.dependency-groups]\ndev = [{ name = "requests", specifier = "==2.32.3" }]';
+  const lock = grouped.replace(rootMetadata, devMetadata);
+  const updated = writeUvFixture(fixture, manifest, lock);
+  return updated;
+};
+
 const runUvFixture = (
   t: TestContext,
   root: string,
@@ -72,6 +100,36 @@ test("uv: tracks native overrides without package.json", async (t) => {
   assertUvFilesUnchanged(fixture);
 });
 
+test("uv: versionless editable roots retain transitive override tracking", async (t) => {
+  const fixture = createUvFixture();
+  const manifest = fixture.manifest.replace('version = "0.1.0"', 'dynamic = ["version"]');
+  const rootPackage = 'name = "uv-fixture"\nversion = "0.1.0"\n';
+  const versionless = fixture.lock.replace(rootPackage, 'name = "uv-fixture"\n');
+  const lock = versionless.replace('source = { virtual = "." }', 'source = { editable = "." }');
+  const updated = writeUvFixture(fixture, manifest, lock);
+  const result = await runUvFixture(t, fixture.root);
+  assert.strictEqual(result.success, true, result.errors.join("\n"));
+  const written = JSON.parse(readFileSync(fixture.configPath, "utf8"));
+  assert.strictEqual(
+    written.appendix["urllib3@==2.8.0"].dependents["uv-fixture"],
+    "urllib3 (required by requests)",
+  );
+  assert.strictEqual(result.dependencyDiagnostics?.[0].reason, "unverified-lockfile");
+  assertUvFilesUnchanged(updated);
+});
+
+test("uv: legacy dependency groups retain transitive override tracking", async (t) => {
+  const fixture = createUvLegacyGroupFixture();
+  const result = await runUvFixture(t, fixture.root);
+  assert.strictEqual(result.success, true, result.errors.join("\n"));
+  const written = JSON.parse(readFileSync(fixture.configPath, "utf8"));
+  assert.strictEqual(
+    written.appendix["urllib3@==2.8.0"].dependents["uv-fixture"],
+    "urllib3 (required by requests)",
+  );
+  assertUvFilesUnchanged(fixture);
+});
+
 test("uv: JSON config preserves compact records across repeated runs", async (t) => {
   const fixture = createUvFixture();
   const entry = { addedDate: "2026-11-15", ecosystem: "PyPI" };
@@ -104,6 +162,17 @@ test("uv: dry runs do not create an appendix config", async (t) => {
   assert.strictEqual(result.overrideCount, 1);
   assert.strictEqual(result.updated, false);
   assert.strictEqual(existsSync(fixture.configPath), false);
+  assertUvFilesUnchanged(fixture);
+});
+
+test("uv: disabled best-case settings allow override tracking", async (t) => {
+  const fixture = createUvFixture();
+  const bestCase = { enabled: false };
+  const config = { bestCase };
+  writeFileSync(fixture.configPath, JSON.stringify(config));
+  const result = await runUvFixture(t, fixture.root);
+  assert.strictEqual(result.success, true, result.errors.join("\n"));
+  assert.deepStrictEqual(result.appliedOverrides, { urllib3: "==2.8.0" });
   assertUvFilesUnchanged(fixture);
 });
 
@@ -218,6 +287,22 @@ test("uv: malformed neighboring Python input still allows JavaScript discovery",
   assert.strictEqual(existsSync(fixture.configPath), false);
 });
 
+test("uv: pip-only configuration allows JavaScript discovery", async (t) => {
+  const fixture = createUvFixture();
+  const packagePath = join(fixture.root, "package.json");
+  const manifest = '{"name":"mixed-js","version":"1.0.0","overrides":{"alpha":"1.0.1"}}';
+  const pipConfig = '[tool.uv.pip]\nindex-url = "https://pypi.org/simple"\n';
+  writeFileSync(packagePath, manifest);
+  writeFileSync(fixture.path, pipConfig);
+  rmSync(fixture.lockPath);
+  const result = await runUvFixture(t, fixture.root, { dryRun: true });
+  assert.strictEqual(result.success, true, result.errors.join("\n"));
+  assert.deepStrictEqual(result.appliedOverrides, { alpha: "1.0.1" });
+  assert.strictEqual(readFileSync(fixture.path, "utf8"), pipConfig);
+  assert.strictEqual(readFileSync(packagePath, "utf8"), manifest);
+  assert.strictEqual(existsSync(fixture.configPath), false);
+});
+
 test("uv: JSON reports an unverified snapshot without writing during a dry run", async (t) => {
   const fixture = createUvFixture();
   const result = await runUvFixture(t, fixture.root, { dryRun: true, outputFormat: "json" });
@@ -240,10 +325,12 @@ test("uv: mixed ecosystems require explicit manifest selection", async (t) => {
   assert.strictEqual(selected.overrideCount, 1);
 });
 
+const unsupportedUvBestCase = { enabled: true };
 const unsupportedUvOperations = [
   { removeUnused: true },
   { checkSecurity: true },
   { forceSecurityRefactor: true },
+  { bestCase: unsupportedUvBestCase },
 ];
 
 unsupportedUvOperations.forEach((options) => {
@@ -588,7 +675,13 @@ test("uv: executable config tracks through an explicit JSON appendix target", as
   assertUvFilesUnchanged(fixture);
 });
 
-const invalidUvLocks = ["version = 999\n", 'version = "broken', "version = 1\npackage = []\n"];
+const invalidUvLocks = [
+  "version = 999\n",
+  'version = "broken',
+  "version = 1\npackage = []\n",
+  'version = 1\n[[package]]\nname = "requests"\nsource = { registry = "https://pypi.org/simple" }\n',
+  'version = 1\n[[package]]\nname = "uv-fixture"\nversion = 1\nsource = { editable = "." }\n',
+];
 
 invalidUvLocks.forEach((lock) => {
   test(`uv: incomplete lock evidence never proves an override unused ${lock}`, async (t) => {

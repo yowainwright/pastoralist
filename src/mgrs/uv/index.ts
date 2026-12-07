@@ -23,11 +23,12 @@ export const detectUvProject = (root: string, hasJavaScriptManifest: boolean): b
 };
 
 export const assertUvTrackingOptions = (options: Options): void => {
+  const bestCaseEnabled = options.bestCase?.enabled === true;
   const operations = [
     options.checkSecurity,
     options.forceSecurityRefactor,
     options.removeUnused,
-    options.bestCase,
+    bestCaseEnabled,
   ];
   const unsupported = operations.some(Boolean);
   if (!unsupported) return;
@@ -54,6 +55,11 @@ export const loadUvProject = (path: string) => {
 };
 
 const declaresUv = ({ tool }: Record<string, unknown>): boolean => {
-  const declared = isRecord(tool) && Object.hasOwn(tool, "uv");
+  if (!isRecord(tool)) return false;
+  const settings = tool.uv;
+  if (!isRecord(settings)) return false;
+  const keys = Object.keys(settings);
+  const onlyPip = keys.length === 1 && keys[0] === "pip";
+  const declared = !onlyPip;
   return declared;
 };

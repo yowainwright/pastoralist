@@ -11,6 +11,11 @@ import type {
 } from "../../../types";
 import { resolveJSON, jsonCache } from "../../package";
 import { getDependencyUsage } from "../../dep-tracker";
+import {
+  isExactVersion,
+  isVersionRangeSupported,
+  satisfiesVersionRange,
+} from "../../../utils/semver";
 import type {
   ProcessOverrideOptions,
   AppendixUpdateOptions,
@@ -58,16 +63,19 @@ const describeNestedParent = (options: ProcessOverrideOptions): string => {
   const { parentOverride = "", deps, trackedDependencies: tracking } = options;
   const name = parseOverridePackageName(parentOverride);
   const directName = hasDependency(deps, parentOverride) ? parentOverride : name;
-  if (hasDependency(deps, directName)) {
+  const matchesVersion = matchesNestedParentVersion(parentOverride, deps[directName]);
+  const hasDirectMatch = hasDependency(deps, directName) && matchesVersion === true;
+  if (hasDirectMatch) {
     const directParent = buildOverrideKey(directName, deps[directName]);
     return directParent;
   }
   const usage = tracking && getDependencyUsage(name, tracking);
-  if (usage === "unknown") {
-    const parentInfo = `${parentOverride} ${UNKNOWN_DEPENDENCY_LABEL}`;
-    return parentInfo;
-  }
-  return parentOverride;
+  const versionMatch = getNestedParentVersionMatch(parentOverride, options);
+  const hasUnknownDirectVersion = hasDependency(deps, directName) && versionMatch === undefined;
+  const hasKnownUsage = usage !== "unknown" && !hasUnknownDirectVersion;
+  if (hasKnownUsage) return parentOverride;
+  const parentInfo = `${parentOverride} ${UNKNOWN_DEPENDENCY_LABEL}`;
+  return parentInfo;
 };
 
 const processNestedOverrideEntry = (options: ProcessOverrideOptions): Appendix => {
@@ -132,10 +140,39 @@ const createNestedOverrideEntryOptions = (
   return nestedOptions;
 };
 
+const matchesNestedParentVersion = (
+  override: string,
+  version: string | undefined,
+): boolean | undefined => {
+  const name = parseOverridePackageName(override);
+  const prefix = `${name}@`;
+  if (!override.startsWith(prefix)) return true;
+  const range = override.slice(prefix.length);
+  const canCheck =
+    version !== undefined && isExactVersion(version) && isVersionRangeSupported(range);
+  if (!canCheck) return undefined;
+  const matches = satisfiesVersionRange(version, range);
+  return matches;
+};
+
+const getNestedParentVersionMatch = (
+  override: string,
+  options: ProcessOverrideOptions,
+): true | undefined => {
+  const unversioned = matchesNestedParentVersion(override, undefined);
+  if (unversioned === true) return true;
+  const name = parseOverridePackageName(override);
+  const versions = [options.deps[name], options.dependencyTree?.[name]];
+  const knownVersions = versions.filter((version) => version !== undefined);
+  const matches = knownVersions.map((version) => matchesNestedParentVersion(override, version));
+  if (matches.some((match) => match === true)) return true;
+  return undefined;
+};
+
 const shouldIncludeNestedParent = (options: ProcessOverrideOptions): boolean => {
   const { override, deps } = options;
-  if (hasDependency(deps, override)) return true;
   const name = parseOverridePackageName(override);
+  if (hasDependency(deps, override)) return true;
   if (hasDependency(deps, name)) return true;
   if (!isResolvablePackageName(name)) return false;
   const shouldIncludeParent = !isUnusedSimpleOverride(options);

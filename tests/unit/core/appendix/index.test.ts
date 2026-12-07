@@ -407,6 +407,62 @@ test("processOverrideEntry - nested override under a versioned direct parent key
   assert.strictEqual(result["bytes@3.1.2"]?.dependents?.app, "express@4.21.2 (nested override)");
 });
 
+test("updateAppendix - preserves an unmatched direct parent when other versions are unknown", () => {
+  const nested = { bytes: "3.1.2" };
+  const overrides = { "express@^5": nested };
+  const dependencies = { express: "4.21.2" };
+  const result = updateAppendix({ overrides, dependencies, packageName: "app" });
+  const expected = "express@^5 (dependency usage unknown) (nested override)";
+  assert.strictEqual(result["bytes@3.1.2"]?.dependents?.app, expected);
+});
+
+test("updateAppendix - preserves nested override history when the tree hides other versions", () => {
+  const nested = { bytes: "3.1.2" };
+  const overrides = { "express@^5": nested };
+  const dependencies = { express: "4.21.2", container: "1.0.0" };
+  const dependencyTree = { express: "4.21.2" };
+  const ledger = { addedDate: "2026-12-01", reason: "Pinned for compatibility" };
+  const dependents = {};
+  const entry = { dependents, ledger };
+  const appendix = { "bytes@3.1.2": entry };
+  const options = { overrides, appendix, dependencies, dependencyTree, packageName: "app" };
+  const result = updateAppendix(options);
+  const expected = "express@^5 (dependency usage unknown) (nested override)";
+  assert.strictEqual(result["bytes@3.1.2"]?.dependents?.app, expected);
+  assert.deepStrictEqual(result["bytes@3.1.2"].ledger, ledger);
+  const repeated = updateAppendix(Object.assign({}, options, { appendix: result }));
+  assert.deepStrictEqual(repeated, result);
+});
+
+test("updateAppendix - attributes a version rule to the matching transitive parent", () => {
+  const nested = { bytes: "3.1.2" };
+  const overrides = { "express@^5": nested };
+  const dependencies = { express: "4.21.2", container: "1.0.0" };
+  const dependencyTree = { express: "5.0.1" };
+  const options = { overrides, dependencies, dependencyTree, packageName: "app" };
+  const result = updateAppendix(options);
+  assert.strictEqual(result["bytes@3.1.2"]?.dependents?.app, "express@^5 (nested override)");
+});
+
+test("updateAppendix - retains a matching direct parent beside another transitive version", () => {
+  const nested = { bytes: "3.1.2" };
+  const overrides = { "express@^5": nested };
+  const dependencies = { express: "5.0.1", container: "1.0.0" };
+  const dependencyTree = { express: "4.21.2" };
+  const options = { overrides, dependencies, dependencyTree, packageName: "app" };
+  const result = updateAppendix(options);
+  assert.strictEqual(result["bytes@3.1.2"]?.dependents?.app, "express@5.0.1 (nested override)");
+});
+
+test("updateAppendix - preserves unknown parent versions without claiming a direct match", () => {
+  const nested = { bytes: "3.1.2" };
+  const overrides = { "express@^5": nested };
+  const dependencies = { express: "^4" };
+  const result = updateAppendix({ overrides, dependencies, packageName: "app" });
+  const expected = "express@^5 (dependency usage unknown) (nested override)";
+  assert.strictEqual(result["bytes@3.1.2"]?.dependents?.app, expected);
+});
+
 test("processOverrideEntry - nested override under an unused parent is skipped", () => {
   const pg = { "pg-types": "4.0.1" };
   const overrides = { pg };

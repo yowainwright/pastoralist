@@ -28,15 +28,29 @@ const packageGroups = (value: unknown): Record<string, Record<string, unknown>[]
   return groups;
 };
 
+const readPackageVersion = (
+  entry: Record<string, unknown>,
+  source: Record<string, unknown>,
+): string => {
+  if (typeof entry.version === "string") {
+    const { version } = entry;
+    return version;
+  }
+  const local = source.editable ?? source.virtual ?? source.directory;
+  const missingLocalVersion = entry.version === undefined && typeof local === "string";
+  if (missingLocalVersion) return "";
+  throw new Error("Invalid uv package version");
+};
+
 const parsePackage = (value: unknown): UvPackage => {
   const entry = uvTable(value);
   if (typeof entry.name !== "string") throw new Error("Invalid uv package name");
-  if (typeof entry.version !== "string") throw new Error("Invalid uv package version");
   const name = normalizeUvName(entry.name);
-  const { version } = entry;
   const source = uvTable(entry.source);
+  const version = readPackageVersion(entry, source);
   const optionalDependencies = packageGroups(entry["optional-dependencies"]);
-  const devDependencies = Object.values(uvTable(entry["dev-dependencies"])).flatMap((group) =>
+  const groups = entry["dev-dependencies"] ?? entry["dependency-groups"];
+  const devDependencies = Object.values(uvTable(groups)).flatMap((group) =>
     packageReferences(group),
   );
   const dependencies = packageReferences(entry.dependencies);

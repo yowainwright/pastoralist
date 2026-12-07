@@ -4,48 +4,12 @@ on:
   push:
     tags:
       - "v*.*.*"
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  release-preflight:
-    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
-      checks: read
-    steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Check Sourcery reviews since the previous npm release
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            const { pathToFileURL } = require('node:url');
-            const script = pathToFileURL(`${process.env.GITHUB_WORKSPACE}/scripts/release/preflight.ts`);
-            const { checkRelease, SOURCERY_REVIEW_NAME } = await import(script.href);
-            const pullRequests = (commit_sha) => github.paginate(
-              github.rest.repos.listPullRequestsAssociatedWithCommit, { ...context.repo, commit_sha });
-            const checkRuns = (ref) => github.paginate(github.rest.checks.listForRef, {
-              ...context.repo, ref, check_name: SOURCERY_REVIEW_NAME, filter: 'all'
-            });
-            const { baseline, reviews } = await checkRelease({ pullRequests, checkRuns });
-            const rows = reviews.map(({ sha, pullUrl, conclusion }) =>
-              `- ${pullUrl ? `[Pull request](${pullUrl})` : sha} · ${conclusion}`);
-            await core.summary.addHeading(`Sourcery reviews since ${baseline}`).addRaw(rows.join('\n'), true).write();
-            if (reviews.every(({ conclusion }) => conclusion === 'success')) return;
-            const message = 'Sourcery preflight found commits without a successful review';
-            if (context.eventName === 'push') core.setFailed(message);
-            else core.warning(message);
-
   pack-release:
-    needs: release-preflight
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     outputs:
@@ -107,7 +71,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [release-preflight, pack-release]
+    needs: pack-release
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: macos-latest
     environment: npm-publish

@@ -417,7 +417,7 @@ const getSharedAppendix = (ctx: UpdateContext, fresh: Appendix) => {
   const existing = ctx.config?.pastoralist?.appendix ?? {};
   const legacyUvEntries = getLegacyUvEntries(ctx, fresh);
   const { selected, foreign } = partitionEcosystemAppendix(existing, ecosystem, legacyUvEntries);
-  const refreshed = carryExistingLedgers(fresh, normalizeAppendix(selected));
+  const refreshed = carryExistingLedgers(fresh, normalizeAppendix(selected), ctx.overrides);
   const appendix = tagAppendix(refreshed, ecosystem);
   const result = { appendix, foreignAppendix: foreign };
   return result;
@@ -428,7 +428,7 @@ const refreshEcosystemAppendix = (ctx: UpdateContext, fresh: Appendix) => {
     const shared = getSharedAppendix(ctx, fresh);
     return shared;
   }
-  const appendix = carryExistingLedgers(fresh, ctx.existingAppendix ?? {});
+  const appendix = carryExistingLedgers(fresh, ctx.existingAppendix ?? {}, ctx.overrides);
   const result = { appendix };
   return result;
 };

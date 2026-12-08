@@ -1172,6 +1172,89 @@ const refreshed = (key: string, dependents: Record<string, string>, ledger: obje
 const RELEASE_IT = { root: "undici (required by release-it)" };
 const SHADCN = { root: "undici (required by shadcn)" };
 
+const SELF_OVERRIDE_DEPENDENTS = { root: "body-parser (required by express)" };
+const LEGACY_SELF_OVERRIDE_DEPENDENTS = { root: "body-parser (nested override)" };
+const BODY_PARSER_SELF_OVERRIDE = { ".": "1.20.3" };
+const SELF_OVERRIDES = { "body-parser": BODY_PARSER_SELF_OVERRIDE };
+
+test("carryExistingLedgers - migrates legacy npm self-override notes without mutating inputs", () => {
+  const stored = { reason: "Keep pinned for compatibility", keep: true };
+  const existing = withLedger(".@1.20.3", LEGACY_SELF_OVERRIDE_DEPENDENTS, stored);
+  const fresh = refreshed("body-parser@1.20.3", SELF_OVERRIDE_DEPENDENTS, {});
+  const before = JSON.stringify([fresh, existing]);
+  const result = carryExistingLedgers(fresh, existing, SELF_OVERRIDES);
+  assert.deepEqual(result["body-parser@1.20.3"].ledger, existing[".@1.20.3"].ledger);
+  assert.deepEqual(result["body-parser@1.20.3"].dependents, SELF_OVERRIDE_DEPENDENTS);
+  assert.equal(result[".@1.20.3"], undefined);
+  assert.equal(JSON.stringify([fresh, existing]), before);
+  assert.deepEqual(carryExistingLedgers(fresh, result, SELF_OVERRIDES), result);
+});
+
+test("carryExistingLedgers - migrates compact self-override dates", () => {
+  const legacy = { addedDate: OLD_DATE };
+  const existing = normalizeAppendix({ ".@1.20.3": legacy });
+  const fresh = refreshed("body-parser@1.20.3", SELF_OVERRIDE_DEPENDENTS, {});
+  const result = carryExistingLedgers(fresh, existing, SELF_OVERRIDES);
+  assert.equal(result["body-parser@1.20.3"].ledger?.addedDate, OLD_DATE);
+  assert.equal(result[".@1.20.3"], undefined);
+});
+
+test("carryExistingLedgers - migrates scoped version selectors and npm alias targets", () => {
+  const version = "npm:@scope/fork@1.2.3";
+  const self = { ".": version };
+  const overrides = { "@scope/parent@^1": self };
+  const legacy = { root: "@scope/parent@1.0.0 (nested override)" };
+  const current = { root: "@scope/parent@^1 (transitive dependency)" };
+  const existing = withLedger(".@npm:@scope/fork@1.2.3", legacy, { reason: "Use patched fork" });
+  const fresh = refreshed("@scope/parent@^1@npm:@scope/fork@1.2.3", current, {});
+  const result = carryExistingLedgers(fresh, existing, overrides);
+  assert.equal(result["@scope/parent@^1@npm:@scope/fork@1.2.3"].ledger?.reason, "Use patched fork");
+  assert.equal(result[".@npm:@scope/fork@1.2.3"], undefined);
+});
+
+test("carryExistingLedgers - retains ambiguous self-override notes without assigning them", () => {
+  const overrides = { "body-parser": BODY_PARSER_SELF_OVERRIDE, other: BODY_PARSER_SELF_OVERRIDE };
+  const existing = withLedger(".@1.20.3", LEGACY_SELF_OVERRIDE_DEPENDENTS, {
+    reason: "Saved note",
+  });
+  const bodyParser = refreshed("body-parser@1.20.3", SELF_OVERRIDE_DEPENDENTS, {});
+  const other = refreshed("other@1.20.3", { root: "other@1.20.3" }, {});
+  const fresh = Object.assign({}, bodyParser, other);
+  const result = carryExistingLedgers(fresh, existing, overrides);
+  assert.deepEqual(result[".@1.20.3"], existing[".@1.20.3"]);
+  assert.equal(result["body-parser@1.20.3"].ledger?.reason, undefined);
+  assert.equal(result["other@1.20.3"].ledger?.reason, undefined);
+});
+
+test("carryExistingLedgers - does not move notes from a different legacy parent", () => {
+  const legacy = { root: "other (nested override)" };
+  const existing = withLedger(".@1.20.3", legacy, { reason: "Other package note" });
+  const fresh = refreshed("body-parser@1.20.3", SELF_OVERRIDE_DEPENDENTS, {});
+  const result = carryExistingLedgers(fresh, existing, SELF_OVERRIDES);
+  assert.deepEqual(result[".@1.20.3"], existing[".@1.20.3"]);
+  assert.equal(result["body-parser@1.20.3"].ledger?.reason, undefined);
+});
+
+test("carryExistingLedgers - preserves both notes when the corrected key already exists", () => {
+  const legacy = withLedger(".@1.20.3", LEGACY_SELF_OVERRIDE_DEPENDENTS, { reason: "Legacy note" });
+  const current = withLedger("body-parser@1.20.3", SELF_OVERRIDE_DEPENDENTS, {
+    reason: "Current note",
+  });
+  const existing = Object.assign({}, legacy, current);
+  const fresh = refreshed("body-parser@1.20.3", SELF_OVERRIDE_DEPENDENTS, {});
+  const result = carryExistingLedgers(fresh, existing, SELF_OVERRIDES);
+  assert.equal(result["body-parser@1.20.3"].ledger?.reason, "Current note");
+  assert.equal(result[".@1.20.3"].ledger?.reason, "Legacy note");
+});
+
+test("carryExistingLedgers - retains legacy self-override notes when no target is generated", () => {
+  const existing = withLedger(".@1.20.3", LEGACY_SELF_OVERRIDE_DEPENDENTS, {
+    reason: "Saved note",
+  });
+  const result = carryExistingLedgers({}, existing, SELF_OVERRIDES);
+  assert.deepEqual(result, existing);
+});
+
 test("carryExistingLedgers - bumps addedDate when the dependents change", () => {
   const existing = withLedger("undici@7.30.0", RELEASE_IT, {});
   const fresh = refreshed("undici@7.30.0", SHADCN, {});

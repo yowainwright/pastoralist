@@ -1691,6 +1691,72 @@ test("e2e: processes package with existing appendix", async () => {
   );
 });
 
+const legacySelfOverrideLedger = {
+  addedDate: "2024-01-01T00:00:00.000Z",
+  reason: "Keep pinned for compatibility",
+  keep: true,
+};
+const legacySelfOverrideValue = { ".": "4.21.2", qs: "6.13.0" };
+const legacySelfOverrides = { express: legacySelfOverrideValue };
+
+const createLegacySelfOverrideManifest = () => {
+  const dependencies = { express: "4.21.2" };
+  const dependents = { app: "express@4.21.2 (nested override)" };
+  const legacy = { dependents, ledger: legacySelfOverrideLedger };
+  const appendix = { ".@4.21.2": legacy };
+  const pastoralist = { appendix, compactAppendix: false };
+  const manifest = {
+    name: "app",
+    version: "1.0.0",
+    dependencies,
+    overrides: legacySelfOverrides,
+    pastoralist,
+  };
+  return manifest;
+};
+
+test("e2e: upgrades legacy npm self-override notes and remains stable", async () => {
+  const manifest = createLegacySelfOverrideManifest();
+  const pkgPath = createFixture("legacy-self-override", manifest);
+  await action({ path: pkgPath, checkSecurity: false, quiet: true });
+  const written = readFileSync(pkgPath, "utf8");
+  const result = JSON.parse(written);
+  assert.deepStrictEqual(
+    result.pastoralist.appendix["express@4.21.2"].ledger,
+    legacySelfOverrideLedger,
+  );
+  assert.strictEqual(result.pastoralist.appendix[".@4.21.2"], undefined);
+  assert.deepStrictEqual(result.overrides, legacySelfOverrides);
+  await action({ path: pkgPath, checkSecurity: false, quiet: true });
+  assert.strictEqual(readFileSync(pkgPath, "utf8"), written);
+});
+
+const createExternalSelfOverrideFixture = () => {
+  const { pastoralist, ...manifest } = createLegacySelfOverrideManifest();
+  const pkgPath = createFixture("external-legacy-self-override", manifest);
+  const legacy = Object.assign({}, pastoralist.appendix[".@4.21.2"], { ecosystem: "npm" });
+  const foreign = { addedDate: "2024-02-01", ecosystem: "PyPI" };
+  const appendix = { ".@4.21.2": legacy, "python-only@1.0": foreign };
+  const config = Object.assign({}, pastoralist, { appendix });
+  const configPath = join(dirname(pkgPath), ".pastoralistrc");
+  writeFileSync(configPath, JSON.stringify(config));
+  const fixture = { pkgPath, configPath, foreign };
+  return fixture;
+};
+
+test("e2e: upgrades legacy npm self-override notes in a shared external appendix", async () => {
+  const { pkgPath, configPath, foreign } = createExternalSelfOverrideFixture();
+  const root = dirname(pkgPath);
+  await action({ path: pkgPath, root, checkSecurity: false, quiet: true });
+  const written = readFileSync(configPath, "utf8");
+  const result = JSON.parse(written);
+  assert.deepStrictEqual(result.appendix["express@4.21.2"].ledger, legacySelfOverrideLedger);
+  assert.strictEqual(result.appendix[".@4.21.2"], undefined);
+  assert.deepStrictEqual(result.appendix["python-only@1.0"], foreign);
+  await action({ path: pkgPath, root, checkSecurity: false, quiet: true });
+  assert.strictEqual(readFileSync(configPath, "utf8"), written);
+});
+
 const keepTrueRoundtripDependencies = { lodash: "^4.17.20" };
 const keepTrueRoundtripOverrides = { lodash: "4.17.21" };
 const keepTrueRoundtripLodashDependents = {

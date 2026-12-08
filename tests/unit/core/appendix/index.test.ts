@@ -407,6 +407,33 @@ test("processOverrideEntry - nested override under a versioned direct parent key
   assert.strictEqual(result["bytes@3.1.2"]?.dependents?.app, "express@4.21.2 (nested override)");
 });
 
+test('processOverrideEntry - npm "." key overrides a direct parent itself', () => {
+  const express = { ".": "4.21.2", "body-parser": "1.20.3" };
+  const overrides = { express };
+  const dependencies = { express: "^4.21.0" };
+  const result = updateAppendix({ overrides, dependencies, packageName: "app" });
+  assert.strictEqual(result[".@4.21.2"], undefined);
+  assert.strictEqual(result["express@4.21.2"]?.dependents?.app, "express@^4.21.0");
+  assert.strictEqual(
+    result["body-parser@1.20.3"]?.dependents?.app,
+    "express@^4.21.0 (nested override)",
+  );
+});
+
+test('processOverrideEntry - npm "." key overrides a transitive parent itself', () => {
+  const bodyParser = { ".": "1.20.3", bytes: "3.1.2" };
+  const overrides = { "body-parser": bodyParser };
+  const dependencies = { express: "4.21.2" };
+  const bodyParserParents = ["express"];
+  const bytesParents = ["body-parser"];
+  const dependencyGraph = { "body-parser": bodyParserParents, bytes: bytesParents };
+  const result = updateAppendix({ overrides, dependencies, dependencyGraph, packageName: "app" });
+  assert.strictEqual(result[".@1.20.3"], undefined);
+  const expected = "body-parser (required by express)";
+  assert.strictEqual(result["body-parser@1.20.3"]?.dependents?.app, expected);
+  assert.strictEqual(result["bytes@3.1.2"]?.dependents?.app, "body-parser (nested override)");
+});
+
 test("updateAppendix - preserves an unmatched direct parent when other versions are unknown", () => {
   const nested = { bytes: "3.1.2" };
   const overrides = { "express@^5": nested };

@@ -5,7 +5,7 @@ export const PACKAGE_NAME_PATTERN = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][
 export const UNUSED_OVERRIDE_LABEL = "(unused override)";
 export const UNKNOWN_DEPENDENCY_LABEL = "(dependency usage unknown)";
 export const REMOVAL_OVERRIDE_LABEL = "(dependency removal override)";
-export { NESTED_OVERRIDE_LABEL } from "./process/constants";
+export { NESTED_OVERRIDE_LABEL, SELF_OVERRIDE_KEY } from "./process/constants";
 export const UNRESOLVED_OVERRIDE_KEY_LABEL = "(kept: unresolved override key)";
 export const REQUIRED_BY_LABEL = "required by";
 export const TRANSITIVE_DEPENDENCY_LABEL = "(transitive dependency)";

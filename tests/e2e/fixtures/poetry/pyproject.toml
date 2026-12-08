@@ -1,0 +1,6 @@
+[tool.poetry]
+name = "poetry-capability"
+version = "1.0.0"
+
+[tool.poetry.dependencies]
+requests = "^2"

@@ -12,6 +12,7 @@ import type { OverrideInfo } from "../dx/types";
 import type { AppendixItem, PastoralistJSON, PastoralistResult } from "../types";
 import { logger as createLogger } from "../observability";
 import { getErrorMessage, pluralSuffix } from "../utils";
+import { pythonDeclarationKey } from "../mgrs/py/utils";
 import { SUMMARY_ROW_CONFIG, SUMMARY_COLORS } from "./constants";
 import { normalizeArgv } from "./parser";
 import type { SecurityResultSummary } from "./security/types";
@@ -140,10 +141,28 @@ export const buildUpdateResult = (
   const unused = getUnusedOverrideResult(updateResult);
   const hasChanges = hasUpdateChanges(updateResult, config);
   const updated = hasChanges && !isDryRun;
-  const { length: overrideCount } = overrideKeys;
+  const native = getNativeResult(updateResult);
+  const overrideCount = native?.overrideCount ?? overrideKeys.length;
   const appliedOverrides = getAppliedOverrides(finalOverrides);
   const overrides = { overrideCount, appliedOverrides };
-  const result = Object.assign({}, overrides, unused, { updated });
+  const result = Object.assign({}, overrides, unused, { updated }, native);
+  return result;
+};
+
+const getNativeResult = (context: UpdateContext) => {
+  const project = context.options?.nativeProject;
+  if (!project?.declarations) return undefined;
+  const manager = project.manager;
+  const nativeDeclarations = project.declarations.map((declaration) => {
+    const key = pythonDeclarationKey(manager, declaration);
+    const result = Object.assign({}, declaration, { manager, key });
+    return result;
+  });
+  const overrides = nativeDeclarations.filter((declaration) => declaration.kind === "override");
+  const { length: overrideCount } = overrides;
+  const message = project.capability;
+  const nativeCapability = message ? { manager, message } : undefined;
+  const result = { nativeDeclarations, overrideCount, nativeCapability };
   return result;
 };
 
@@ -220,7 +239,18 @@ const renderOverridesPhase = (
     finalOverrides,
     finalAppendix,
   });
+  displayNativeDeclarations(graph, updateContext);
   graph.endPhase(buildOverrideMessage(updateResultData.overrideCount));
+};
+
+const displayNativeDeclarations = (graph: CliGraph, context: UpdateContext): void => {
+  const capability = context.options?.nativeProject?.capability;
+  if (capability) graph.notice(capability);
+  const declarations = context.options?.nativeProject?.declarations ?? [];
+  declarations.forEach(({ kind, name, value, source, scope }) => {
+    const location = scope ? `${source}: ${scope}` : source;
+    graph.notice(`${kind}: ${name} ${value} (${location})`);
+  });
 };
 
 const renderRemovedOverridesPhase = (

@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { existsSync } from "node:fs";
 import { detectPackageManager, getJsManager } from "../../mgrs";
 import { mergeDependencyGroups } from "../../mgrs/utils";
 import {
@@ -28,6 +29,8 @@ import type { ProcessingModeArguments } from "./types";
 import type { WriteResultContext, ProcessingMode } from "../../types";
 import type { Logger } from "../../observability";
 import { omit, pick } from "../../utils";
+
+type AppendixResult = Pick<UpdateContext, "finalAppendix" | "foreignAppendix">;
 
 export { WORKSPACE_MODES } from "./constants";
 
@@ -156,8 +159,6 @@ export const findPackageFiles = (
   return packageFiles;
 };
 
-type AppendixResult = Pick<UpdateContext, "finalAppendix" | "foreignAppendix">;
-
 const getSelectedAppendix = ({ finalAppendix = {}, foreignAppendix }: AppendixResult): Appendix => {
   if (!foreignAppendix) return finalAppendix;
   const foreignKeys = Object.keys(foreignAppendix);
@@ -186,6 +187,9 @@ export const getUnusedOverrides = (ctx: UpdateContext): string[] => {
 const writeExternalAppendix = (ctx: WriteResultContext, appendix: Appendix): void => {
   if (!ctx.appendixTarget) return;
   if (ctx.isTesting) return;
+  const nothingToCreate =
+    Object.keys(appendix).length === 0 && !existsSync(ctx.appendixTarget.path);
+  if (nothingToCreate) return;
 
   const dryRun = ctx.options?.dryRun || false;
   writeTargetAppendix(ctx.appendixTarget, appendix, dryRun);

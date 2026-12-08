@@ -94,7 +94,7 @@ Pastoralist merges them and lets the external config file take precedence:
 3. **CLI options** override config file settings, including explicit `false` values
 
 Nested objects (like `security`) are deep merged. Appendix records with the same
-key must belong to the same ecosystem; conflicting npm and PyPI records are
+key must belong to the same ecosystem and native owner; conflicting npm, PyPI and Conda records are
 rejected. Use a separate `appendixSource` for each ecosystem when keys overlap.
 
 ### Example: Config Merging
@@ -235,7 +235,32 @@ See [Workspaces](/docs/workspaces) for package-manager examples.
 
 `overrideSource` reads and writes overrides from a separate JSON or YAML file.
 For pnpm 11+, Pastoralist resolves `pnpm-workspace.yaml` automatically.
+For PDM, `overrideSource: "overrides.txt"` selects a local native override file
+before tracking. Entries are PDM overrides, including entries in local includes.
+Pastoralist preserves the requirements file and writes only the appendix.
 `appendixSource` writes the appendix to a JSON config file or `.pastoralistrc`.
+
+Python manifests are discovered from manager settings or lock evidence. A build
+backend alone does not identify a resolver. Multiple native inputs or ecosystems
+require `--path`; two managers claiming one manifest remain ambiguous. Requirements
+files and Conda RC/pin files require explicit selection. A nearby `.condarc` is
+not assumed active. Selecting `conda-meta/pinned` writes the appendix at the
+selected project root, outside `conda-meta`.
+
+Native provenance identifies manager, source and scope. Sources are relative to
+the selected root with `/` separators; scopes retain markers, environments or
+platforms. uv, pip and PDM declarations record selecting inputs in optional
+`native.inputs` paths. Refreshing an input removes its ownership of deleted
+includes or workspace members and preserves records still owned by another input.
+`native.root` identifies the project relative to the appendix file's directory,
+using `.` for a project-local appendix. Projects sharing an appendix retain
+separate ownership; colliding declarations from different roots stop tracking.
+Older records gain input ownership when they are next visited. URL credentials
+and query parameters are omitted from stored/output identity. Legacy uv and PDM
+records in an implicit, project-local appendix retain their existing ownership.
+Unknown legacy ownership in an explicit or external `appendixSource` stops
+tracking before writing; assign native ownership or select a project-local or
+separate, empty appendix.
 
 ```json title="package.json"
 {

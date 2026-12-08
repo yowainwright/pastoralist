@@ -1,4 +1,24 @@
 services:
+  e2e-pip:
+    build:
+      context: ../..
+      dockerfile: tests/e2e/Dockerfile.pip
+
+  e2e-conda:
+    build:
+      context: ../..
+      dockerfile: tests/e2e/Dockerfile.conda
+
+  e2e-pixi:
+    build:
+      context: ../..
+      dockerfile: tests/e2e/Dockerfile.pixi
+
+  e2e-python-capabilities:
+    build:
+      context: ../..
+      dockerfile: tests/e2e/Dockerfile.python-capabilities
+
   e2e-pdm:
     build:
       context: ../..

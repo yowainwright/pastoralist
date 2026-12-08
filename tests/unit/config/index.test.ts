@@ -280,6 +280,44 @@ const PYTHON_LEDGER = { addedDate: "2026-01-01", reason: "Python compatibility",
 const NPM_LEDGER = { addedDate: "2026-02-01", reason: "Node compatibility" };
 const PYTHON_ENTRY = { ecosystem: "PyPI", ledger: PYTHON_LEDGER } as const;
 const NPM_ENTRY = { ecosystem: "npm", ledger: NPM_LEDGER } as const;
+
+const configOwnerNative = {
+  manager: "uv",
+  ecosystem: "PyPI",
+  kind: "override",
+  source: "pyproject.toml",
+  scope: "",
+  name: "demo",
+  value: "==1",
+} as const;
+
+test("python review: merging configs rejects conflicting native owners", () => {
+  const native = configOwnerNative;
+  const ecosystem = "PyPI" as const;
+  const entry = { ecosystem, native };
+  const appendix = { "demo@==1": entry };
+  const base = { appendix };
+  const manager = "pdm" as const;
+  const foreign = Object.assign({}, native, { manager });
+  const incoming = { ecosystem, native: foreign };
+  const foreignAppendix = { "demo@==1": incoming };
+  const override = { appendix: foreignAppendix };
+  assert.throws(() => mergeConfigs(base, override), /native owner.*separate appendixSource/);
+});
+
+test("merging configs rejects declarations from different native project roots", () => {
+  const ecosystem = "PyPI" as const;
+  const native = Object.assign({}, configOwnerNative, { root: "project-a" });
+  const entry = { ecosystem, native };
+  const appendix = { "demo@==1": entry };
+  const base = { appendix };
+  const foreign = Object.assign({}, native, { root: "project-b" });
+  const incoming = { ecosystem, native: foreign };
+  const foreignAppendix = { "demo@==1": incoming };
+  const override = { appendix: foreignAppendix };
+  assert.throws(() => mergeConfigs(base, override), /native owner.*separate appendixSource/);
+});
+
 const LEGACY_NPM_ENTRY = { ledger: NPM_LEDGER };
 const COLLIDING_ENTRIES = [
   [NPM_ENTRY, PYTHON_ENTRY],

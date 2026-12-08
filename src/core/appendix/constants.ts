@@ -25,3 +25,5 @@ export const LEDGER_CHANGE_FIELDS = [
   "vulnerableRange",
   "patchedVersion",
 ] as const;
+
+export const NO_DEPENDENTS: string[] = [];

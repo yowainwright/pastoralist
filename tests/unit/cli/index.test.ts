@@ -5487,6 +5487,16 @@ test("verifyRemovals - ignores Python entries for npm overrides", async () => {
   assert.strictEqual(comparison, undefined);
 });
 
+test("Conda entries cannot enter npm removal verification", async () => {
+  const config = createConfig();
+  const entry = config.pastoralist?.appendix?.["unused-pkg@1.0.0"];
+  assert.ok(entry);
+  entry.ecosystem = "Conda";
+  const checker = createChecker([[], []]);
+  const comparison = await verifyTestRemovals(config, checker);
+  assert.equal(comparison, undefined);
+});
+
 test("verifyRemovals - respects existing skipRemovalKeys", async () => {
   const config = createConfig({ skipped: "1.0.0", removable: "1.0.0" });
   const checker = createChecker([[]]);
@@ -6234,4 +6244,29 @@ describe("JSON Output Result Builders", () => {
 });
 describe("action with JSON output", () => {
   jsonOutputCases.forEach(({ name, run: runCase }) => test(name, runCase));
+});
+const nativeConstraintResult = {
+  manager: "pip",
+  name: "demo",
+  value: "<2",
+  kind: "constraint",
+  source: "constraints.txt",
+  scope: "",
+  ecosystem: "PyPI",
+} as const;
+
+test("python: constraint-only results expose declarations without applied overrides", () => {
+  const native = nativeConstraintResult;
+  const declaration = { native, ecosystem: "PyPI" };
+  const finalAppendix = { declaration };
+  const declarations = [native];
+  const tracking = {};
+  const project = { manager: "pip", declarations, tracking, packageCount: 0 };
+  const options = { nativeProject: project };
+  const context = Object.assign(createMockUpdateContext({}, {}), { finalAppendix, options });
+  const result = buildUpdateResult(context, undefined, true);
+  assert.equal(result.overrideCount, 0);
+  assert.deepEqual(result.appliedOverrides, {});
+  assert.equal(result.nativeDeclarations?.length, 1);
+  assert.equal(result.nativeDeclarations?.[0].kind, "constraint");
 });

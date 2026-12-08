@@ -216,9 +216,9 @@ const normalizeYarnGraph = (
   content: string,
   manifests: DependencyManifest[],
 ): ResolvedDependencyGraph => {
-  const workspaces = manifests.flatMap(createWorkspace);
+  const workspaces = manifests.flatMap((manifest) => createWorkspace(manifest));
   const entries = readPackages(content).concat(workspaces);
-  const descriptors = entries.flatMap(selectorEntries);
+  const descriptors = entries.flatMap((entry) => selectorEntries(entry));
   const selectors = new Map(descriptors);
   const packageEntries = entries.map((pkg) => createPackage(pkg, selectors));
   const packages = Object.fromEntries(packageEntries);

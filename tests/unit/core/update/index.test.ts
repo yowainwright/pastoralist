@@ -1700,3 +1700,42 @@ test("countSeverities - severity matching is case-insensitive", () => {
   assert.strictEqual(result.metrics?.severityHigh, 1);
   assert.strictEqual(result.metrics?.severityCritical, 1);
 });
+const nativeOwnershipDeclaration = {
+  name: "demo",
+  value: "<2",
+  kind: "constraint",
+  source: "constraints.txt",
+  scope: "",
+  ecosystem: "PyPI",
+} as const;
+
+const foreignNativeDeclaration = Object.assign({}, nativeOwnershipDeclaration, {
+  manager: "pip",
+  source: "other.txt",
+});
+const retainedNativeLedger = { addedDate: "2026-01-01", reason: "manual", keep: true };
+const foreignNativeRecord = {
+  ecosystem: "PyPI",
+  native: foreignNativeDeclaration,
+  ledger: retainedNativeLedger,
+} as const;
+
+test("python: selected source preserves foreign declarations", () => {
+  const foreign = foreignNativeRecord;
+  const appendix = { foreign };
+  const retainedSettings = { appendix };
+  const overrides = {};
+  const config = { name: "demo", overrides, pastoralist: retainedSettings };
+  const declarations = [nativeOwnershipDeclaration];
+  const snapshots = {};
+  const project = { manager: "pip", declarations, tracking: snapshots, packageCount: 0 } as const;
+  const options = { config, nativeProject: project, isTesting: true, dryRun: true };
+  const first = update(options);
+  const { finalAppendix } = first;
+  const freshSettings = { appendix: finalAppendix };
+  const secondConfig = Object.assign({}, config, { pastoralist: freshSettings });
+  const second = update(Object.assign({}, options, { config: secondConfig }));
+  assert.deepEqual(second.finalAppendix?.foreign, foreign);
+  const entries = Object.values(second.finalAppendix ?? {});
+  assert.equal(entries.filter((item) => item.native?.source === "constraints.txt").length, 1);
+});

@@ -1,0 +1,4 @@
+[sources]
+demo = { index = "https://pypi.org/simple" }
+
+[envs.test]

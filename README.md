@@ -99,19 +99,34 @@ See the [Node.js API reference](https://jeffry.in/pastoralist/docs/api-reference
 
 ## Other Supported Package Managers
 
-| Package manager | Where Pastoralist reads overrides                                                                      |
-| --------------- | ------------------------------------------------------------------------------------------------------ |
-| pnpm            | `overrides` in `pnpm-workspace.yaml` (the default for pnpm 11+), or `pnpm.overrides` in `package.json` |
-| yarn            | `resolutions` in `package.json`                                                                        |
-| bun             | `overrides` in `package.json`                                                                          |
-| uv              | `tool.uv.override-dependencies` in `pyproject.toml`                                                    |
-| PDM             | `tool.pdm.resolution.overrides` in `pyproject.toml`                                                    |
+| Package manager            | Where Pastoralist reads overrides                                                                      |
+| -------------------------- | ------------------------------------------------------------------------------------------------------ |
+| pnpm                       | `overrides` in `pnpm-workspace.yaml` (the default for pnpm 11+), or `pnpm.overrides` in `package.json` |
+| yarn                       | `resolutions` in `package.json`                                                                        |
+| bun                        | `overrides` in `package.json`                                                                          |
+| uv                         | `tool.uv.override-dependencies` in `pyproject.toml`                                                    |
+| PDM                        | `tool.pdm.resolution.overrides` in `pyproject.toml`                                                    |
+| pip / pip-tools            | Explicitly selected requirements files, local includes, constraints, and exact pins                    |
+| Conda / Mamba / Micromamba | Explicitly selected RC `pinned_packages` or `conda-meta/pinned`                                        |
+| Pixi                       | PyPI dependency overrides in `pixi.toml` or `pyproject.toml`, scoped by environment/platform           |
+| Hatch                      | Environment sources and source inheritance; option overrides remain configuration                      |
 
-For example, preview tracking in a standalone uv or PDM project:
+Preview Python tracking:
 
 ```sh
 pastoralist --path pyproject.toml --dry-run
+pastoralist --path requirements.txt --dry-run
+pastoralist --path .condarc --dry-run
 ```
+
+Python records distinguish overrides, constraints, pins, and sources. Only overrides
+count toward `overrideCount`. Native inputs stay unchanged; the appendix is JSON
+`.pastoralistrc` unless `appendixSource` selects another JSON file. uv/PDM workspaces
+share root declarations and retain member attribution. Poetry and Pipenv are
+recognized without treating dependencies or lock versions as overrides. Python
+security checks, fixes, best-case selection, and removal remain unsupported.
+The standalone binary includes Python tracking without requiring an installed
+Node.js, Python, or native package manager.
 
 See the [package-manager reference](https://jeffry.in/pastoralist/docs/api-reference/#other-package-managers) for details.
 

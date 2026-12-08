@@ -1,0 +1,17 @@
+FROM ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af AS uv
+FROM node:26-alpine@sha256:aadf416b2cdce311a8811ba3f0608a61b77dbf997500e2eafe781b51f6a0b019
+RUN apk add --no-cache bash jq python3
+COPY --from=uv /uv /usr/local/bin/uv
+RUN uv pip install --system --break-system-packages hatch==1.18.2 'pdm[locked]==2.29.8'
+WORKDIR /app
+COPY dist/ ./pastoralist/
+COPY package.json ./pastoralist/package.json
+COPY tests/e2e/fixtures/hatch/ ./fixtures/hatch/
+COPY tests/e2e/fixtures/poetry/ ./fixtures/poetry/
+COPY tests/e2e/fixtures/pipenv/ ./fixtures/pipenv/
+COPY tests/e2e/fixtures/uv/workspace/ ./fixtures/workspace/
+COPY tests/e2e/fixtures/pdm/ ./fixtures/pdm/
+COPY tests/e2e/scripts/python-tracking.sh ./tests/e2e/scripts/python-tracking.sh
+COPY tests/e2e/scripts/test-python-capabilities.sh ./test.sh
+ENV UV_PYTHON_DOWNLOADS=never
+CMD ["bash", "/app/test.sh"]

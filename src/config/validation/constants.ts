@@ -45,3 +45,41 @@ export const SECURITY_BOOLEAN_FIELDS = [
 ] as const;
 
 export const APPENDIX_COLLECTION_FIELDS = ["overridePaths", "resolutionPaths"] as const;
+
+export const APPENDIX_ECOSYSTEMS = new Set(["npm", "PyPI", "Conda"]);
+
+export const NATIVE_DECLARATION_FIELDS = [
+  "manager",
+  "name",
+  "value",
+  "kind",
+  "source",
+  "scope",
+  "ecosystem",
+];
+
+export const NATIVE_DECLARATION_MANAGERS = new Set([
+  "uv",
+  "pdm",
+  "pip",
+  "conda",
+  "pixi",
+  "poetry",
+  "pipenv",
+  "hatch",
+]);
+
+export const NATIVE_DECLARATION_KINDS = new Set(["override", "constraint", "pin", "source"]);
+
+export const KEEP_CONSTRAINT_FIELDS = ["reason", "until", "untilVersion", "reviewBy"] as const;
+
+export const PROJECT_REASON_FIELDS = [
+  "type",
+  "summary",
+  "pin",
+  "patch",
+  "constraints",
+  "references",
+] as const;
+
+export const CVE_DETAIL_FIELDS = ["cve", "severity", "patchedVersion"] as const;

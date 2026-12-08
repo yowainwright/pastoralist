@@ -174,7 +174,7 @@ test("update - rejects untagged uv collisions in a shared ledger", () => {
   const config = { name: "uv-app", version: "1", overrides, pastoralist };
   assert.throws(
     () => update({ config, nativeProject, path, dryRun: true }),
-    /separate appendixSource/,
+    /matches a uv override.*belongs to uv.*separate appendixSource/,
   );
 });
 
@@ -192,6 +192,22 @@ test("update - returns normalized foreign entries while preserving their persist
 });
 
 const optionsSecurityOverrides5 = { express: "4.18.2" };
+test("update - PDM cannot migrate an untagged npm ledger through the native API", () => {
+  const path = resolve(TEST_DIR, "pyproject.toml");
+  const overrides = { urllib3: "2.2.3" };
+  const ledger = { addedDate: "2026-11-15", reason: "npm approval" };
+  const entry = { ledger };
+  const appendix = { "urllib3@2.2.3": entry };
+  const pastoralist = { appendix };
+  const config = { name: "pdm-app", version: "1", overrides, pastoralist };
+  const project = { manager: "pdm", tracking, packageCount: 0 } as const;
+  assert.throws(
+    () => update({ config, nativeProject: project, path, dryRun: true }),
+    /matches a pdm override.*belongs to pdm.*separate appendixSource/,
+  );
+  assert.strictEqual(ledger.reason, "npm approval");
+});
+
 const configOverrides47 = { lodash: "4.17.21" };
 const configDependencies43 = { lodash: "^4.17.20", express: "^4.17.0" };
 test("update - merges security overrides with config overrides", () => {

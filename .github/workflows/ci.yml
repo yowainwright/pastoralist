@@ -230,7 +230,8 @@ jobs:
       DOCKERHUB_LOGIN_ENABLED: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     strategy:
       matrix:
-        package-manager: [pnpm, npm, yarn, pnpm-yaml, external-config, js-mgrs, sveltekit2, python]
+        package-manager:
+          [pnpm, npm, yarn, pnpm-yaml, external-config, js-mgrs, sveltekit2, python, pdm]
       fail-fast: false
 
     name: e2e (${{ matrix.package-manager }})

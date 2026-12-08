@@ -19,7 +19,8 @@ import { CONFIG_FILES, SECURITY_CONFIG_FIELDS, UNSUPPORTED_TYPESCRIPT_CONFIG } f
 import { validateConfig } from "./validation";
 import { isRecord, parsePackageJson } from "../utils";
 import { loadTargetAppendix, resolveAppendixTarget } from "../core/appendix";
-import { assertUvTrackingOptions, detectUvProject, loadUvProject } from "../mgrs/uv";
+import { assertPythonTrackingOptions, detectPythonManager, loadPythonProject } from "../mgrs/py";
+import { PYTHON_MANIFEST_FILENAME } from "../mgrs/py/constants";
 import type { NativeProject } from "../mgrs/types";
 
 const configCache = new Map<string, LoadedConfig>();
@@ -387,7 +388,7 @@ const assertNativeAppendixTarget = (options: Options, loaded: LoadedConfig): voi
   const missingTarget = needsNativeTarget && !loaded.appendixTarget;
   if (!missingTarget) return;
   throw new Error(
-    "uv projects using JavaScript config must set appendixSource to a separate JSON file",
+    `${options.nativeProject?.manager} projects using JavaScript config must set appendixSource to a separate JSON file`,
   );
 };
 
@@ -461,20 +462,20 @@ const resolveCliManifestPath = (options: Options): string => {
   }
   const root = options.root || process.cwd();
   const hasJavaScriptManifest = existsSync(resolve(root, "package.json"));
-  const isUv = detectUvProject(root, hasJavaScriptManifest);
-  const isMixed = isUv && hasJavaScriptManifest;
+  const pythonManager = detectPythonManager(root, hasJavaScriptManifest);
+  const isMixed = pythonManager && hasJavaScriptManifest;
   if (isMixed)
     throw new Error(
       "Multiple ecosystems detected; select --path pyproject.toml or --path package.json",
     );
-  const filename = isUv ? "pyproject.toml" : "package.json";
+  const filename = pythonManager ? PYTHON_MANIFEST_FILENAME : "package.json";
   const path = resolvePathFromRoot(filename, options.root);
   return path;
 };
 
 const loadProjectInput = (path: string, deps: Pick<CliConfigDeps, "resolveJSON">) => {
-  if (basename(path) === "pyproject.toml") {
-    const project = loadUvProject(resolve(path));
+  if (basename(path) === PYTHON_MANIFEST_FILENAME) {
+    const project = loadPythonProject(resolve(path));
     const appendixEcosystem = "PyPI" as const;
     const nativeInput = Object.assign({}, project, { appendixEcosystem });
     return nativeInput;
@@ -518,7 +519,7 @@ export const loadCliConfig = async (
   const context = Object.assign({}, loaded, { manifestConfig: packageConfig, path });
   const merged = mergeOptionsWithConfig(options, rest, context, deps);
   const mergedOptions = Object.assign({}, merged, projectOptions);
-  if (projectOptions.nativeProject) assertUvTrackingOptions(mergedOptions);
+  if (projectOptions.nativeProject) assertPythonTrackingOptions(mergedOptions);
   const result = Object.assign({}, loaded, { manifestConfig: packageConfig, path, mergedOptions });
   return result;
 };

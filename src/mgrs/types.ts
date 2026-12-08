@@ -1,4 +1,5 @@
 import type { PastoralistJSON, SecurityPackage } from "../types";
+import type { PythonManager } from "./py/types";
 import type {
   DependencyManifest,
   DependencyDiagnosticReporter,
@@ -7,7 +8,7 @@ import type {
 } from "../core/dep-tracker";
 
 export type NativeProject = {
-  manager: "uv";
+  manager: PythonManager;
   tracking: DependencyTracking;
   packageCount: number;
 };

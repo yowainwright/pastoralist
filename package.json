@@ -121,6 +121,7 @@
     "setup": "sh scripts/setup/setup.sh bootstrap"
   },
   "devDependencies": {
+    "@renovatebot/pep440": "4.2.4",
     "@types/node": "26.6.11",
     "c8": "^12.0.0",
     "codependence": "^1.1.1",

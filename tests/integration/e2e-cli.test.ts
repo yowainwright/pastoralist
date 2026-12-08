@@ -63,7 +63,7 @@ const createUvLegacyGroupFixture = () => {
   return updated;
 };
 
-const runUvFixture = (
+const runNativeFixture = (
   t: TestContext,
   root: string,
   options: import("../../src/types").Options = {},
@@ -74,7 +74,7 @@ const runUvFixture = (
   return result;
 };
 
-const assertUvFilesUnchanged = (fixture: ReturnType<typeof createUvFixture>) => {
+const assertNativeFilesUnchanged = (fixture: ReturnType<typeof createUvFixture>) => {
   assert.strictEqual(readFileSync(fixture.path, "utf8"), fixture.manifest);
   assert.strictEqual(readFileSync(fixture.lockPath, "utf8"), fixture.lock);
   assert.strictEqual(existsSync(join(fixture.root, "package.json")), false);
@@ -90,14 +90,14 @@ const assertCompactUvAppendix = (content: string) => {
 
 test("uv: tracks native overrides without package.json", async (t) => {
   const fixture = createUvFixture();
-  const result = await runUvFixture(t, fixture.root);
+  const result = await runNativeFixture(t, fixture.root);
   assert.strictEqual(result.success, true, result.errors.join("\n"));
   assert.strictEqual(result.overrideCount, 1);
   assert.deepStrictEqual(result.appliedOverrides, { urllib3: "==2.8.0" });
   assert.strictEqual(result.metrics?.overridesAdded, 0);
   const config = JSON.parse(readFileSync(fixture.configPath, "utf8"));
   assert.match(config.appendix["urllib3@==2.8.0"].dependents["uv-fixture"], /requests/);
-  assertUvFilesUnchanged(fixture);
+  assertNativeFilesUnchanged(fixture);
 });
 
 test("uv: versionless editable roots retain transitive override tracking", async (t) => {
@@ -107,7 +107,7 @@ test("uv: versionless editable roots retain transitive override tracking", async
   const versionless = fixture.lock.replace(rootPackage, 'name = "uv-fixture"\n');
   const lock = versionless.replace('source = { virtual = "." }', 'source = { editable = "." }');
   const updated = writeUvFixture(fixture, manifest, lock);
-  const result = await runUvFixture(t, fixture.root);
+  const result = await runNativeFixture(t, fixture.root);
   assert.strictEqual(result.success, true, result.errors.join("\n"));
   const written = JSON.parse(readFileSync(fixture.configPath, "utf8"));
   assert.strictEqual(
@@ -115,19 +115,19 @@ test("uv: versionless editable roots retain transitive override tracking", async
     "urllib3 (required by requests)",
   );
   assert.strictEqual(result.dependencyDiagnostics?.[0].reason, "unverified-lockfile");
-  assertUvFilesUnchanged(updated);
+  assertNativeFilesUnchanged(updated);
 });
 
 test("uv: legacy dependency groups retain transitive override tracking", async (t) => {
   const fixture = createUvLegacyGroupFixture();
-  const result = await runUvFixture(t, fixture.root);
+  const result = await runNativeFixture(t, fixture.root);
   assert.strictEqual(result.success, true, result.errors.join("\n"));
   const written = JSON.parse(readFileSync(fixture.configPath, "utf8"));
   assert.strictEqual(
     written.appendix["urllib3@==2.8.0"].dependents["uv-fixture"],
     "urllib3 (required by requests)",
   );
-  assertUvFilesUnchanged(fixture);
+  assertNativeFilesUnchanged(fixture);
 });
 
 test("uv: JSON config preserves compact records across repeated runs", async (t) => {
@@ -135,16 +135,16 @@ test("uv: JSON config preserves compact records across repeated runs", async (t)
   const entry = { addedDate: "2026-11-15", ecosystem: "PyPI" };
   const appendix = { "urllib3@==2.8.0": entry };
   writeFileSync(fixture.configPath, JSON.stringify({ appendix, compactAppendix: true }));
-  const first = await runUvFixture(t, fixture.root);
+  const first = await runNativeFixture(t, fixture.root);
   assert.strictEqual(first.success, true, first.errors.join("\n"));
   const saved = readFileSync(fixture.configPath, "utf8");
   assertCompactUvAppendix(saved);
   assert.deepStrictEqual(JSON.parse(saved).appendix["urllib3@==2.8.0"], entry);
-  const second = await runUvFixture(t, fixture.root);
+  const second = await runNativeFixture(t, fixture.root);
   assert.strictEqual(second.success, true, second.errors.join("\n"));
   assert.strictEqual(second.updated, false);
   assert.strictEqual(readFileSync(fixture.configPath, "utf8"), saved);
-  assertUvFilesUnchanged(fixture);
+  assertNativeFilesUnchanged(fixture);
 });
 
 test("uv: command-line defaults allow native manifest discovery", async (t) => {
@@ -152,17 +152,17 @@ test("uv: command-line defaults allow native manifest discovery", async (t) => {
   t.mock.method(process, "exit", () => undefined as never);
   await run(["node", "pastoralist", "--root", fixture.root, "--quiet"]);
   assert.strictEqual(existsSync(fixture.configPath), true);
-  assertUvFilesUnchanged(fixture);
+  assertNativeFilesUnchanged(fixture);
 });
 
 test("uv: dry runs do not create an appendix config", async (t) => {
   const fixture = createUvFixture();
-  const result = await runUvFixture(t, fixture.root, { dryRun: true });
+  const result = await runNativeFixture(t, fixture.root, { dryRun: true });
   assert.strictEqual(result.success, true, result.errors.join("\n"));
   assert.strictEqual(result.overrideCount, 1);
   assert.strictEqual(result.updated, false);
   assert.strictEqual(existsSync(fixture.configPath), false);
-  assertUvFilesUnchanged(fixture);
+  assertNativeFilesUnchanged(fixture);
 });
 
 test("uv: disabled best-case settings allow override tracking", async (t) => {
@@ -170,10 +170,10 @@ test("uv: disabled best-case settings allow override tracking", async (t) => {
   const bestCase = { enabled: false };
   const config = { bestCase };
   writeFileSync(fixture.configPath, JSON.stringify(config));
-  const result = await runUvFixture(t, fixture.root);
+  const result = await runNativeFixture(t, fixture.root);
   assert.strictEqual(result.success, true, result.errors.join("\n"));
   assert.deepStrictEqual(result.appliedOverrides, { urllib3: "==2.8.0" });
-  assertUvFilesUnchanged(fixture);
+  assertNativeFilesUnchanged(fixture);
 });
 
 test("uv: repeat runs preserve manual reasons and keep flags", async (t) => {
@@ -184,16 +184,16 @@ test("uv: repeat runs preserve manual reasons and keep flags", async (t) => {
   const appendix = { "urllib3@==2.8.0": entry };
   const config = { appendix, compactAppendix: false };
   writeFileSync(fixture.configPath, JSON.stringify(config));
-  const first = await runUvFixture(t, fixture.root);
+  const first = await runNativeFixture(t, fixture.root);
   assert.strictEqual(first.success, true, first.errors.join("\n"));
   const saved = readFileSync(fixture.configPath, "utf8");
-  const second = await runUvFixture(t, fixture.root);
+  const second = await runNativeFixture(t, fixture.root);
   assert.strictEqual(second.updated, false);
   assert.strictEqual(readFileSync(fixture.configPath, "utf8"), saved);
   const written = JSON.parse(saved);
   assert.strictEqual(written.appendix["urllib3@==2.8.0"].ledger.reason, ledger.reason);
   assert.strictEqual(written.appendix["urllib3@==2.8.0"].ledger.keep, true);
-  assertUvFilesUnchanged(fixture);
+  assertNativeFilesUnchanged(fixture);
 });
 
 const createNestedUvLedgerFixture = () => {
@@ -212,18 +212,18 @@ const createNestedUvLedgerFixture = () => {
 test("uv: nested manifest loads its default ledger before updating", async (t) => {
   const fixture = createNestedUvLedgerFixture();
   const path = join("uv", "pyproject.toml");
-  const first = await runUvFixture(t, TEST_DIR, { path });
+  const first = await runNativeFixture(t, TEST_DIR, { path });
   assert.strictEqual(first.success, true, first.errors.join("\n"));
   const saved = readFileSync(fixture.configPath, "utf8");
   const written = JSON.parse(saved);
   assert.deepStrictEqual(written.appendix["urllib3@==2.8.0"].ledger, fixture.ledger);
   assert.deepStrictEqual(written.appendix["alpha@1.0.1"], fixture.foreign);
-  const second = await runUvFixture(t, TEST_DIR, { path });
+  const second = await runNativeFixture(t, TEST_DIR, { path });
   assert.strictEqual(second.success, true, second.errors.join("\n"));
   assert.strictEqual(second.updated, false);
   assert.strictEqual(readFileSync(fixture.configPath, "utf8"), saved);
   assert.strictEqual(existsSync(join(TEST_DIR, ".pastoralistrc")), false);
-  assertUvFilesUnchanged(fixture);
+  assertNativeFilesUnchanged(fixture);
 });
 
 test("uv: nested manifest honors an explicit appendix target instead of its default", async (t) => {
@@ -233,19 +233,19 @@ test("uv: nested manifest honors an explicit appendix target instead of its defa
   writeFileSync(sourcePath, source);
   writeFileSync(fixture.configPath, "invalid default ledger");
   const path = join("uv", "pyproject.toml");
-  const result = await runUvFixture(t, TEST_DIR, { path });
+  const result = await runNativeFixture(t, TEST_DIR, { path });
   assert.strictEqual(result.success, true, result.errors.join("\n"));
   const written = JSON.parse(readFileSync(join(TEST_DIR, "ledger.json"), "utf8"));
   assert.strictEqual(written.appendix["urllib3@==2.8.0"].ecosystem, "PyPI");
   assert.strictEqual(readFileSync(fixture.configPath, "utf8"), "invalid default ledger");
   assert.strictEqual(readFileSync(sourcePath, "utf8"), source);
-  assertUvFilesUnchanged(fixture);
+  assertNativeFilesUnchanged(fixture);
 });
 
 test("uv: missing lock evidence keeps overrides with unknown usage", async (t) => {
   const fixture = createUvFixture();
   rmSync(fixture.lockPath);
-  const result = await runUvFixture(t, fixture.root);
+  const result = await runNativeFixture(t, fixture.root);
   assert.strictEqual(result.success, true, result.errors.join("\n"));
   assert.strictEqual(result.unusedOverrideCount, 0);
   const { lockPath: lockfile } = fixture;
@@ -263,7 +263,7 @@ test("uv: explicit Python input needs uv evidence beside that manifest", async (
   writeFileSync(fixture.path, manifest);
   rmSync(fixture.lockPath);
   const { path } = fixture;
-  const result = await runUvFixture(t, TEST_DIR, { path });
+  const result = await runNativeFixture(t, TEST_DIR, { path });
   assert.strictEqual(result.success, false);
   assert.match(result.errors.join("\n"), /unsupported Python package manager.*uv/i);
   assert.strictEqual(existsSync(fixture.configPath), false);
@@ -276,12 +276,12 @@ test("uv: malformed neighboring Python input still allows JavaScript discovery",
   writeFileSync(packagePath, packageJson);
   writeFileSync(fixture.path, "[project");
   rmSync(fixture.lockPath);
-  const automatic = await runUvFixture(t, fixture.root, { dryRun: true });
+  const automatic = await runNativeFixture(t, fixture.root, { dryRun: true });
   assert.strictEqual(automatic.success, true, automatic.errors.join("\n"));
   assert.deepEqual(automatic.appliedOverrides, { alpha: "1.0.1" });
   assert.strictEqual(automatic.dependencyDiagnostics, undefined);
   const { path } = fixture;
-  const explicit = await runUvFixture(t, fixture.root, { path });
+  const explicit = await runNativeFixture(t, fixture.root, { path });
   assert.strictEqual(explicit.success, false);
   assert.match(explicit.errors.join("\n"), /TOML|parse/i);
   assert.strictEqual(existsSync(fixture.configPath), false);
@@ -295,7 +295,7 @@ test("uv: pip-only configuration allows JavaScript discovery", async (t) => {
   writeFileSync(packagePath, manifest);
   writeFileSync(fixture.path, pipConfig);
   rmSync(fixture.lockPath);
-  const result = await runUvFixture(t, fixture.root, { dryRun: true });
+  const result = await runNativeFixture(t, fixture.root, { dryRun: true });
   assert.strictEqual(result.success, true, result.errors.join("\n"));
   assert.deepStrictEqual(result.appliedOverrides, { alpha: "1.0.1" });
   assert.strictEqual(readFileSync(fixture.path, "utf8"), pipConfig);
@@ -305,7 +305,7 @@ test("uv: pip-only configuration allows JavaScript discovery", async (t) => {
 
 test("uv: JSON reports an unverified snapshot without writing during a dry run", async (t) => {
   const fixture = createUvFixture();
-  const result = await runUvFixture(t, fixture.root, { dryRun: true, outputFormat: "json" });
+  const result = await runNativeFixture(t, fixture.root, { dryRun: true, outputFormat: "json" });
   assert.strictEqual(result.overrideCount, 1);
   const { lockPath: lockfile } = fixture;
   assert.deepEqual(result.dependencyDiagnostics, [{ lockfile, reason: "unverified-lockfile" }]);
@@ -315,12 +315,12 @@ test("uv: JSON reports an unverified snapshot without writing during a dry run",
 test("uv: mixed ecosystems require explicit manifest selection", async (t) => {
   const fixture = createUvFixture();
   writeFileSync(join(fixture.root, "package.json"), '{"name":"mixed"}');
-  const result = await runUvFixture(t, fixture.root);
+  const result = await runNativeFixture(t, fixture.root);
   assert.strictEqual(result.success, false);
   assert.match(result.errors.join("\n"), /--path/);
   assert.strictEqual(existsSync(fixture.configPath), false);
   const { path } = fixture;
-  const selected = await runUvFixture(t, fixture.root, { path });
+  const selected = await runNativeFixture(t, fixture.root, { path });
   assert.strictEqual(selected.success, true, selected.errors.join("\n"));
   assert.strictEqual(selected.overrideCount, 1);
 });
@@ -336,11 +336,11 @@ const unsupportedUvOperations = [
 unsupportedUvOperations.forEach((options) => {
   test(`uv: rejects unsupported operation ${JSON.stringify(options)} before writes`, async (t) => {
     const fixture = createUvFixture();
-    const result = await runUvFixture(t, fixture.root, options);
+    const result = await runNativeFixture(t, fixture.root, options);
     assert.strictEqual(result.success, false);
     assert.match(result.errors.join("\n"), /tracking only/);
     assert.strictEqual(existsSync(fixture.configPath), false);
-    assertUvFilesUnchanged(fixture);
+    assertNativeFilesUnchanged(fixture);
   });
 });
 
@@ -356,7 +356,7 @@ uvOverrideRequirements.forEach(([requirement, expected]) => {
     const setting = `override-dependencies = [${JSON.stringify(requirement)}]`;
     const manifest = fixture.manifest.replace(/^override-dependencies.*$/m, setting);
     writeFileSync(fixture.path, manifest);
-    const result = await runUvFixture(t, fixture.root);
+    const result = await runNativeFixture(t, fixture.root);
     assert.strictEqual(result.success, true, result.errors.join("\n"));
     assert.deepStrictEqual(result.appliedOverrides, { urllib3: expected });
     assert.strictEqual(readFileSync(fixture.path, "utf8"), manifest);
@@ -374,7 +374,7 @@ invalidUvSettings.forEach((setting) => {
     const fixture = createUvFixture();
     const manifest = fixture.manifest.replace(/^override-dependencies.*$/m, setting);
     writeFileSync(fixture.path, manifest);
-    const result = await runUvFixture(t, fixture.root);
+    const result = await runNativeFixture(t, fixture.root);
     assert.strictEqual(result.success, false);
     assert.match(result.errors.join("\n"), /not supported yet/);
     assert.strictEqual(existsSync(fixture.configPath), false);
@@ -387,11 +387,11 @@ test("uv: configured security cannot enter the JavaScript security workflow", as
   const fixture = createUvFixture();
   const config = '{"security":{"enabled":true,"autoFix":true}}';
   writeFileSync(fixture.configPath, config);
-  const result = await runUvFixture(t, fixture.root);
+  const result = await runNativeFixture(t, fixture.root);
   assert.strictEqual(result.success, false);
   assert.match(result.errors.join("\n"), /tracking only/);
   assert.strictEqual(readFileSync(fixture.configPath, "utf8"), config);
-  assertUvFilesUnchanged(fixture);
+  assertNativeFilesUnchanged(fixture);
 });
 
 test("uv: executable config requires an explicit appendix target to avoid shadowing", async (t) => {
@@ -399,12 +399,12 @@ test("uv: executable config requires an explicit appendix target to avoid shadow
   const sourcePath = join(fixture.root, "pastoralist.config.cjs");
   const source = "module.exports = { compactAppendix: true };\n";
   writeFileSync(sourcePath, source);
-  const result = await runUvFixture(t, fixture.root);
+  const result = await runNativeFixture(t, fixture.root);
   assert.strictEqual(result.success, false);
   assert.match(result.errors.join("\n"), /appendixSource/);
   assert.strictEqual(existsSync(fixture.configPath), false);
   assert.strictEqual(readFileSync(sourcePath, "utf8"), source);
-  assertUvFilesUnchanged(fixture);
+  assertNativeFilesUnchanged(fixture);
 });
 
 test("uv: tracking preserves unrelated manual ledger entries", async (t) => {
@@ -412,11 +412,11 @@ test("uv: tracking preserves unrelated manual ledger entries", async (t) => {
   const config =
     '{"appendix":{"alpha@1.0.1":{"dependents":{},"ledger":{"addedDate":"2026-11-15","reason":"Keep this JS ledger"}}}}';
   writeFileSync(fixture.configPath, config);
-  const first = await runUvFixture(t, fixture.root);
+  const first = await runNativeFixture(t, fixture.root);
   assert.strictEqual(first.success, true, first.errors.join("\n"));
   const written = JSON.parse(readFileSync(fixture.configPath, "utf8"));
   assert.strictEqual(written.appendix["alpha@1.0.1"].ledger.reason, "Keep this JS ledger");
-  const second = await runUvFixture(t, fixture.root);
+  const second = await runNativeFixture(t, fixture.root);
   assert.strictEqual(second.updated, false);
 });
 
@@ -435,7 +435,7 @@ test("uv: tracking preserves npm ledger metadata and excludes npm from unused co
   const keptEntry = { ledger: npmLedger };
   const appendix = { "alpha@1.0.1": unusedEntry, "beta@1.0.0": keptEntry };
   writeFileSync(fixture.configPath, JSON.stringify({ appendix, compactAppendix: true }));
-  const result = await runUvFixture(t, fixture.root);
+  const result = await runNativeFixture(t, fixture.root);
   assert.strictEqual(result.success, true, result.errors.join("\n"));
   const written = JSON.parse(readFileSync(fixture.configPath, "utf8"));
   assert.deepStrictEqual(written.appendix["alpha@1.0.1"], unusedEntry);
@@ -446,11 +446,11 @@ test("uv: tracking preserves npm ledger metadata and excludes npm from unused co
 test("uv: selecting the JavaScript manifest preserves Python ledger entries", async (t) => {
   const fixture = createUvFixture();
   const { path } = fixture;
-  const python = await runUvFixture(t, fixture.root, { path });
+  const python = await runNativeFixture(t, fixture.root, { path });
   assert.strictEqual(python.success, true, python.errors.join("\n"));
   const jsPath = join(fixture.root, "package.json");
   writeFileSync(jsPath, '{"name":"mixed-js","version":"1.0.0","overrides":{"alpha":"1.0.1"}}');
-  const selected = await runUvFixture(t, fixture.root, { path: jsPath });
+  const selected = await runNativeFixture(t, fixture.root, { path: jsPath });
   assert.strictEqual(selected.success, true, selected.errors.join("\n"));
   const written = JSON.parse(readFileSync(fixture.configPath, "utf8"));
   assert.notStrictEqual(written.appendix["urllib3@==2.8.0"], undefined);
@@ -468,17 +468,17 @@ const createUvRefreshFixture = (compactAppendix: boolean) => {
 [false, true].forEach((compactAppendix) => {
   test(`uv: refresh removes stale Python overrides with compact=${compactAppendix}`, async (t) => {
     const fixture = createUvRefreshFixture(compactAppendix);
-    const first = await runUvFixture(t, fixture.root);
+    const first = await runNativeFixture(t, fixture.root);
     assert.strictEqual(first.success, true, first.errors.join("\n"));
     const changed = fixture.manifest.replace("urllib3==2.8.0", "urllib3>=2.8.0");
     writeFileSync(fixture.path, changed);
-    const second = await runUvFixture(t, fixture.root);
+    const second = await runNativeFixture(t, fixture.root);
     assert.strictEqual(second.success, true, second.errors.join("\n"));
     const updated = JSON.parse(readFileSync(fixture.configPath, "utf8"));
     assert.strictEqual(updated.appendix["urllib3@==2.8.0"], undefined);
     assert.strictEqual(updated.appendix["urllib3@>=2.8.0"].ecosystem, "PyPI");
     writeFileSync(fixture.path, changed.replace(/^override-dependencies.*$/m, ""));
-    const third = await runUvFixture(t, fixture.root);
+    const third = await runNativeFixture(t, fixture.root);
     assert.strictEqual(third.success, true, third.errors.join("\n"));
     const written = JSON.parse(readFileSync(fixture.configPath, "utf8"));
     assert.deepStrictEqual(Object.keys(written.appendix), ["alpha@1.0.1"]);
@@ -490,7 +490,7 @@ const runMixedJsFixture = (t: TestContext, root: string, overrides: Record<strin
   const config = { name: "mixed-js", version: "1.0.0", overrides };
   writeFileSync(path, JSON.stringify(config));
   packageJSON.forceClearCache();
-  const result = runUvFixture(t, root, { path });
+  const result = runNativeFixture(t, root, { path });
   return result;
 };
 
@@ -529,7 +529,7 @@ sharedUvLedgerTargets.forEach(([target, compactAppendix]) => {
     const updated = JSON.parse(readFileSync(fixture.configPath, "utf8"));
     assert.deepStrictEqual(updated.appendix, { "urllib3@==2.8.0": python });
     assert.strictEqual(existsSync(join(TEST_DIR, "pyproject.toml")), false);
-    assertUvFilesUnchanged(fixture);
+    assertNativeFilesUnchanged(fixture);
   });
 });
 
@@ -541,7 +541,7 @@ test("uv: refresh preserves explicitly kept Python ledger records", async (t) =>
   writeFileSync(fixture.configPath, JSON.stringify({ appendix }));
   const manifest = fixture.manifest.replace(/^override-dependencies.*$/m, "");
   writeFileSync(fixture.path, manifest);
-  const result = await runUvFixture(t, fixture.root);
+  const result = await runNativeFixture(t, fixture.root);
   assert.strictEqual(result.success, true, result.errors.join("\n"));
   const written = JSON.parse(readFileSync(fixture.configPath, "utf8"));
   assert.deepStrictEqual(written.appendix["urllib3@==2.8.0"], entry);
@@ -553,11 +553,11 @@ test("uv: an ecosystem key collision fails before changing the ledger", async (t
   const appendix = { "urllib3@==2.8.0": entry };
   const config = JSON.stringify({ appendix });
   writeFileSync(fixture.configPath, config);
-  const result = await runUvFixture(t, fixture.root);
+  const result = await runNativeFixture(t, fixture.root);
   assert.strictEqual(result.success, false);
   assert.match(result.errors.join("\n"), /belongs to another ecosystem/);
   assert.strictEqual(readFileSync(fixture.configPath, "utf8"), config);
-  assertUvFilesUnchanged(fixture);
+  assertNativeFilesUnchanged(fixture);
 });
 
 test("uv: a collision preserves an untagged npm entry", async (t) => {
@@ -566,7 +566,7 @@ test("uv: a collision preserves an untagged npm entry", async (t) => {
   const config = '{"appendix":{"urllib3@>=2.8.0":{"addedDate":"2026-11-15"}}}';
   writeFileSync(fixture.path, manifest);
   writeFileSync(fixture.configPath, config);
-  const result = await runUvFixture(t, fixture.root);
+  const result = await runNativeFixture(t, fixture.root);
   assert.strictEqual(result.success, false);
   assert.match(result.errors.join("\n"), /ecosystem.*PyPI/);
   assert.match(result.errors.join("\n"), /separate appendixSource/);
@@ -593,7 +593,7 @@ test("uv: a JavaScript override path cannot replace a Python ledger entry", asyn
   test(`uv: refresh removes stale JavaScript overrides with compact=${compactAppendix}`, async (t) => {
     const fixture = createUvFixture();
     writeFileSync(fixture.configPath, JSON.stringify({ compactAppendix }));
-    const python = await runUvFixture(t, fixture.root);
+    const python = await runNativeFixture(t, fixture.root);
     assert.strictEqual(python.success, true, python.errors.join("\n"));
     const first = await runMixedJsFixture(t, fixture.root, { alpha: "1.0.1" });
     assert.strictEqual(first.success, true, first.errors.join("\n"));
@@ -647,7 +647,7 @@ test("uv: optional dependencies follow only the consumers requesting extras", as
     .replace("urllib3==2.8.0", "pysocks==1.7.1");
   writeFileSync(fixture.path, manifest);
   writeFileSync(fixture.lockPath, UV_EXTRAS_LOCK);
-  const result = await runUvFixture(t, fixture.root);
+  const result = await runNativeFixture(t, fixture.root);
   assert.strictEqual(result.success, true, result.errors.join("\n"));
   const written = JSON.parse(readFileSync(fixture.configPath, "utf8"));
   assert.strictEqual(
@@ -661,18 +661,18 @@ test("uv: executable config tracks through an explicit JSON appendix target", as
   const sourcePath = join(fixture.root, "pastoralist.config.cjs");
   const source = 'module.exports = { appendixSource: "ledger.json", compactAppendix: true };\n';
   writeFileSync(sourcePath, source);
-  const first = await runUvFixture(t, fixture.root);
+  const first = await runNativeFixture(t, fixture.root);
   assert.strictEqual(first.success, true, first.errors.join("\n"));
   const ledgerPath = join(fixture.root, "ledger.json");
   const written = readFileSync(ledgerPath, "utf8");
   assertCompactUvAppendix(written);
-  const second = await runUvFixture(t, fixture.root);
+  const second = await runNativeFixture(t, fixture.root);
   assert.strictEqual(second.success, true, second.errors.join("\n"));
   assert.strictEqual(second.updated, false);
   assert.strictEqual(readFileSync(ledgerPath, "utf8"), written);
   assert.strictEqual(existsSync(fixture.configPath), false);
   assert.strictEqual(readFileSync(sourcePath, "utf8"), source);
-  assertUvFilesUnchanged(fixture);
+  assertNativeFilesUnchanged(fixture);
 });
 
 const invalidUvLocks = [
@@ -687,7 +687,7 @@ invalidUvLocks.forEach((lock) => {
   test(`uv: incomplete lock evidence never proves an override unused ${lock}`, async (t) => {
     const fixture = createUvFixture();
     writeFileSync(fixture.lockPath, lock);
-    const result = await runUvFixture(t, fixture.root);
+    const result = await runNativeFixture(t, fixture.root);
     assert.strictEqual(result.success, true, result.errors.join("\n"));
     assert.strictEqual(result.unusedOverrideCount, 0);
     const reason = lock.includes("package = []")
@@ -748,6 +748,426 @@ const createRemovalFixture = (fixtureName: string, content: object): string => {
   writeFileSync(join(dirname(packagePath), "package-lock.json"), JSON.stringify(lockfile, null, 2));
   return packagePath;
 };
+
+const createPdmFixture = () => {
+  const root = join(TEST_DIR, "pdm");
+  mkdirSync(root, { recursive: true });
+  const path = join(root, "pyproject.toml");
+  const lockPath = join(root, "pdm.lock");
+  const configPath = join(root, ".pastoralistrc");
+  const source = resolve(import.meta.dirname, "../e2e/fixtures/pdm");
+  const manifest = readFileSync(join(source, "pyproject.toml"), "utf8");
+  const lock = readFileSync(join(source, "pdm.lock"), "utf8");
+  writeFileSync(path, manifest);
+  writeFileSync(lockPath, lock);
+  const fixture = { root, path, lockPath, configPath, manifest, lock };
+  return fixture;
+};
+
+const readPdmEntry = (fixture: ReturnType<typeof createPdmFixture>) => {
+  const config = JSON.parse(readFileSync(fixture.configPath, "utf8"));
+  const entry = config.appendix["urllib3@2.2.3"];
+  return entry;
+};
+
+const pdmSelection = (fixture: ReturnType<typeof createPdmFixture>, selection: string) => {
+  const { path } = fixture;
+  const selected = { path };
+  const automatic = {};
+  if (selection === "explicit") return selected;
+  return automatic;
+};
+
+["automatic", "explicit"].forEach((selection) => {
+  test(`pdm: ${selection} selection tracks transitive overrides without package.json`, async (t) => {
+    const fixture = createPdmFixture();
+    const options = pdmSelection(fixture, selection);
+    const result = await runNativeFixture(t, fixture.root, options);
+    assert.strictEqual(result.success, true, result.errors.join("\n"));
+    assert.deepStrictEqual(result.appliedOverrides, { urllib3: "2.2.3" });
+    assert.strictEqual(result.overrideCount, 1);
+    assert.strictEqual(result.unusedOverrideCount, 0);
+    const entry = readPdmEntry(fixture);
+    assert.strictEqual(entry.dependents["pdm-fixture"], "urllib3 (required by requests)");
+    assert.strictEqual(entry.ecosystem, "PyPI");
+    assertNativeFilesUnchanged(fixture);
+  });
+});
+
+["automatic", "explicit"].forEach((selection) => {
+  test(`pdm: ${selection} selection rejects competing uv evidence before writes`, async (t) => {
+    const fixture = createPdmFixture();
+    writeFileSync(join(fixture.root, "uv.lock"), "version = 1");
+    const options = pdmSelection(fixture, selection);
+    const result = await runNativeFixture(t, fixture.root, options);
+    assert.strictEqual(result.success, false);
+    assert.match(result.errors.join("\n"), /ambiguous|multiple.*managers/i);
+    assert.strictEqual(existsSync(fixture.configPath), false);
+    assertNativeFilesUnchanged(fixture);
+  });
+});
+
+test("pdm: dry runs report unverified lock evidence without writing", async (t) => {
+  const fixture = createPdmFixture();
+  const result = await runNativeFixture(t, fixture.root, { dryRun: true });
+  assert.strictEqual(result.success, true, result.errors.join("\n"));
+  const { lockPath: lockfile } = fixture;
+  const expected = [{ lockfile, reason: "unverified-lockfile" }];
+  assert.deepStrictEqual(result.dependencyDiagnostics, expected);
+  assert.strictEqual(existsSync(fixture.configPath), false);
+  assertNativeFilesUnchanged(fixture);
+});
+
+test("pdm: mixed JavaScript input requires explicit selection and retains npm entries", async (t) => {
+  const fixture = createPdmFixture();
+  const packagePath = join(fixture.root, "package.json");
+  writeFileSync(packagePath, '{"name":"mixed","overrides":{"lodash":"4.17.21"}}');
+  const detected = await runNativeFixture(t, fixture.root);
+  assert.strictEqual(detected.success, false);
+  assert.match(detected.errors.join("\n"), /--path/);
+  assert.strictEqual(existsSync(fixture.configPath), false);
+  const ledger = { reason: "Keep JS", addedDate: "2026-11-16" };
+  const npm = { ecosystem: "npm", ledger };
+  const appendix = { "lodash@4.17.21": npm };
+  const settings = JSON.stringify({ appendix });
+  writeFileSync(fixture.configPath, settings);
+  const { path } = fixture;
+  const selected = await runNativeFixture(t, fixture.root, { path });
+  assert.strictEqual(selected.success, true, selected.errors.join("\n"));
+  const saved = JSON.parse(readFileSync(fixture.configPath, "utf8"));
+  assert.deepStrictEqual(saved.appendix["lodash@4.17.21"], npm);
+  assert.strictEqual(readFileSync(packagePath, "utf8").includes("pastoralist"), false);
+});
+
+test("pdm: repeated writes preserve manual reasons and keep constraints", async (t) => {
+  const fixture = createPdmFixture();
+  const ledger = { reason: "Pinned for compatibility", keep: true, addedDate: "2026-11-16" };
+  const entry = { ecosystem: "PyPI", ledger };
+  const appendix = { "urllib3@2.2.3": entry };
+  writeFileSync(fixture.configPath, JSON.stringify({ appendix }));
+  const first = await runNativeFixture(t, fixture.root);
+  assert.strictEqual(first.success, true, first.errors.join("\n"));
+  assert.deepStrictEqual(readPdmEntry(fixture).ledger, ledger);
+  const saved = readFileSync(fixture.configPath, "utf8");
+  const second = await runNativeFixture(t, fixture.root);
+  assert.strictEqual(second.success, true, second.errors.join("\n"));
+  assert.strictEqual(second.updated, false);
+  assert.strictEqual(readFileSync(fixture.configPath, "utf8"), saved);
+  assertNativeFilesUnchanged(fixture);
+});
+
+const pdmLockFailures = [
+  { name: "missing", content: undefined, reason: "missing-lockfile" },
+  { name: "malformed", content: "[[[", reason: "invalid-or-unsupported-lockfile" },
+  {
+    name: "unsupported",
+    content: '[metadata]\nlock_version = "99.0"',
+    reason: "invalid-or-unsupported-lockfile",
+  },
+];
+
+pdmLockFailures.forEach(({ name, content, reason }) => {
+  test(`pdm: ${name} locks retain overrides and existing records`, async (t) => {
+    const fixture = createPdmFixture();
+    if (content === undefined) rmSync(fixture.lockPath);
+    else writeFileSync(fixture.lockPath, content);
+    const ledger = { reason: "Retain without proof", keep: true, addedDate: "2026-11-16" };
+    const entry = { ecosystem: "PyPI", ledger };
+    const appendix = { "urllib3@2.2.3": entry };
+    writeFileSync(fixture.configPath, JSON.stringify({ appendix }));
+    const result = await runNativeFixture(t, fixture.root);
+    assert.strictEqual(result.success, true, result.errors.join("\n"));
+    assert.strictEqual(result.overrideCount, 1);
+    assert.strictEqual(result.unusedOverrideCount, 0);
+    assert.strictEqual(result.dependencyDiagnostics?.[0].reason, reason);
+    assert.deepStrictEqual(readPdmEntry(fixture).ledger, ledger);
+    assert.strictEqual(readFileSync(fixture.path, "utf8"), fixture.manifest);
+  });
+});
+
+unsupportedUvOperations.forEach((options) => {
+  test(`pdm: rejects unsupported operation ${JSON.stringify(options)} before writes`, async (t) => {
+    const fixture = createPdmFixture();
+    const result = await runNativeFixture(t, fixture.root, options);
+    assert.strictEqual(result.success, false);
+    assert.match(result.errors.join("\n"), /pdm.*tracking only/i);
+    assert.strictEqual(existsSync(fixture.configPath), false);
+    assertNativeFilesUnchanged(fixture);
+  });
+});
+
+const pdmOverrideValues = ["", "2.2.3", ">=2,<3", "https://example.com/urllib3.whl"];
+pdmOverrideValues.forEach((value) => {
+  test(`pdm: preserves native override value ${value}`, async (t) => {
+    const fixture = createPdmFixture();
+    const manifest = fixture.manifest.replace(
+      'urllib3 = "2.2.3"',
+      `Urllib3 = ${JSON.stringify(value)}`,
+    );
+    writeFileSync(fixture.path, manifest);
+    const result = await runNativeFixture(t, fixture.root, { dryRun: true });
+    assert.strictEqual(result.success, true, result.errors.join("\n"));
+    assert.deepStrictEqual(result.appliedOverrides, { urllib3: value });
+    assert.strictEqual(existsSync(fixture.configPath), false);
+    assert.strictEqual(readFileSync(fixture.path, "utf8"), manifest);
+  });
+});
+
+test("pdm: normalized override collisions fail before appendix writes", async (t) => {
+  const fixture = createPdmFixture();
+  const manifest = fixture.manifest.concat('\nFriendly_Bard = "1"\n"friendly.bard" = "2"\n');
+  writeFileSync(fixture.path, manifest);
+  const result = await runNativeFixture(t, fixture.root);
+  assert.strictEqual(result.success, false);
+  assert.match(result.errors.join("\n"), /multiple|duplicate|collision/i);
+  assert.strictEqual(existsSync(fixture.configPath), false);
+  assert.strictEqual(readFileSync(fixture.path, "utf8"), manifest);
+});
+
+test("pdm: override settings identify a project without a lock", async (t) => {
+  const fixture = createPdmFixture();
+  rmSync(fixture.lockPath);
+  const result = await runNativeFixture(t, fixture.root);
+  assert.strictEqual(result.success, true, result.errors.join("\n"));
+  assert.strictEqual(result.overrideCount, 1);
+  assert.strictEqual(result.dependencyDiagnostics?.[0].reason, "missing-lockfile");
+});
+
+test("pdm: lock evidence identifies projects without overrides", async (t) => {
+  const fixture = createPdmFixture();
+  const [manifest] = fixture.manifest.split("[tool.pdm.resolution.overrides]");
+  writeFileSync(fixture.path, manifest);
+  const result = await runNativeFixture(t, fixture.root, { dryRun: true });
+  assert.strictEqual(result.success, true, result.errors.join("\n"));
+  assert.strictEqual(result.overrideCount, 0);
+  assert.strictEqual(existsSync(fixture.configPath), false);
+});
+
+test("pdm: explicit nested paths detect the manager beside the selected manifest", async (t) => {
+  const fixture = createPdmFixture();
+  writeFileSync(join(TEST_DIR, "package.json"), '{"name":"parent"}');
+  const result = await runNativeFixture(t, TEST_DIR, { path: "pdm/pyproject.toml" });
+  assert.strictEqual(result.success, true, result.errors.join("\n"));
+  assert.strictEqual(result.overrideCount, 1);
+  assert.strictEqual(existsSync(join(TEST_DIR, ".pastoralistrc")), false);
+  assertNativeFilesUnchanged(fixture);
+});
+
+const writePdmPackages = (fixture: ReturnType<typeof createPdmFixture>, packages: string) => {
+  const [metadata] = fixture.lock.split("[[package]]");
+  const lock = metadata.concat(packages);
+  writeFileSync(fixture.lockPath, lock);
+};
+
+const pdmVersionedPackages = `[[package]]
+name = "legacy"
+version = "1"
+dependencies = ["bridge==1"]
+[[package]]
+name = "modern"
+version = "1"
+dependencies = ["bridge==2"]
+[[package]]
+name = "bridge"
+version = "1"
+groups = ["default"]
+[[package]]
+name = "bridge"
+version = "2"
+groups = ["test"]
+dependencies = ["urllib3"]
+[[package]]
+name = "urllib3"
+version = "2.2.3"
+`;
+
+test("pdm: versioned graph identities do not attribute another version's dependencies", async (t) => {
+  const fixture = createPdmFixture();
+  const manifest = fixture.manifest.replace('"requests==2.32.3"', '"legacy==1", "modern==1"');
+  writeFileSync(fixture.path, manifest);
+  writePdmPackages(fixture, pdmVersionedPackages);
+  const result = await runNativeFixture(t, fixture.root);
+  assert.strictEqual(result.success, true, result.errors.join("\n"));
+  assert.strictEqual(
+    readPdmEntry(fixture).dependents["pdm-fixture"],
+    "urllib3 (required by modern)",
+  );
+});
+
+test("pdm: unresolved references remain incomplete without inventing dependents", async (t) => {
+  const fixture = createPdmFixture();
+  writePdmPackages(
+    fixture,
+    '[[package]]\nname = "requests"\nversion = "2.32.3"\ndependencies = ["missing"]\n',
+  );
+  const result = await runNativeFixture(t, fixture.root);
+  assert.strictEqual(result.success, true, result.errors.join("\n"));
+  assert.strictEqual(result.overrideCount, 1);
+  assert.strictEqual(result.unusedOverrideCount, 0);
+  assert.ok(result.dependencyDiagnostics?.length);
+  const entry = readPdmEntry(fixture);
+  assert.strictEqual(entry.dependents?.["pdm-fixture"]?.includes("required by"), false);
+});
+
+test("pdm: optional and development requirements retain transitive paths", async (t) => {
+  const fixture = createPdmFixture();
+  const manifest = fixture.manifest.replace(
+    'dependencies = ["requests==2.32.3"]',
+    "dependencies = []",
+  );
+  const groups =
+    '\n[project.optional-dependencies]\nhttp = ["requests==2.32.3"]\n[dependency-groups]\ntest = ["requests==2.32.3"]\n';
+  writeFileSync(fixture.path, manifest.concat(groups));
+  const result = await runNativeFixture(t, fixture.root);
+  assert.strictEqual(result.success, true, result.errors.join("\n"));
+  assert.strictEqual(
+    readPdmEntry(fixture).dependents["pdm-fixture"],
+    "urllib3 (required by requests)",
+  );
+});
+
+test("pdm: a TOML date cannot erase existing override reasons", async (t) => {
+  const fixture = createPdmFixture();
+  const ledger = { reason: "Keep manually", addedDate: "2026-11-16" };
+  const entry = { ecosystem: "PyPI", ledger };
+  const appendix = { "urllib3@2.2.3": entry };
+  const saved = JSON.stringify({ appendix });
+  writeFileSync(fixture.configPath, saved);
+  const manifest = fixture.manifest.replace(
+    '[tool.pdm.resolution.overrides]\nurllib3 = "2.2.3"',
+    "[tool.pdm.resolution]\noverrides = 2026-12-07",
+  );
+  writeFileSync(fixture.path, manifest);
+  const result = await runNativeFixture(t, fixture.root);
+  assert.strictEqual(result.success, false);
+  assert.strictEqual(readFileSync(fixture.configPath, "utf8"), saved);
+});
+
+const pdmConditionalPackages = `[[package]]
+name = "requests"
+version = "2.32.3"
+dependencies = ["urllib3; sys_platform == 'win32'"]
+[[package]]
+name = "urllib3"
+version = "2.2.3"
+`;
+
+test("pdm: incompatible conditional edges cannot invent a parent", async (t) => {
+  const fixture = createPdmFixture();
+  const manifest = fixture.manifest.replace(
+    '"requests==2.32.3"',
+    "\"requests; sys_platform == 'linux'\"",
+  );
+  writeFileSync(fixture.path, manifest);
+  writePdmPackages(fixture, pdmConditionalPackages);
+  const result = await runNativeFixture(t, fixture.root);
+  assert.strictEqual(result.success, true, result.errors.join("\n"));
+  assert.strictEqual(
+    readPdmEntry(fixture).dependents["pdm-fixture"],
+    "urllib3 (dependency usage unknown)",
+  );
+});
+
+const pdmRootRanges = [
+  { range: ">=3", parent: "urllib3 (dependency usage unknown)" },
+  { range: ">=2,<3", parent: "urllib3 (required by requests)" },
+];
+pdmRootRanges.forEach(({ range, parent }) => {
+  test(`pdm: root constraint ${range} must match the locked version`, async (t) => {
+    const fixture = createPdmFixture();
+    const requirement = `requests${range}`;
+    const manifest = fixture.manifest.replace("requests==2.32.3", requirement);
+    writeFileSync(fixture.path, manifest);
+    const result = await runNativeFixture(t, fixture.root);
+    assert.strictEqual(result.success, true, result.errors.join("\n"));
+    assert.strictEqual(readPdmEntry(fixture).dependents["pdm-fixture"], parent);
+  });
+});
+
+test("pdm: an override supersedes a parent's original exact pin", async (t) => {
+  const fixture = createPdmFixture();
+  const lock = fixture.lock.replace("urllib3<3,>=1.21.1", "urllib3==1.26.18");
+  writeFileSync(fixture.lockPath, lock);
+  const result = await runNativeFixture(t, fixture.root);
+  assert.strictEqual(result.success, true, result.errors.join("\n"));
+  assert.strictEqual(
+    readPdmEntry(fixture).dependents["pdm-fixture"],
+    "urllib3 (required by requests)",
+  );
+});
+
+test("pdm: a selected pylock does not read an inactive pdm graph", async (t) => {
+  const fixture = createPdmFixture();
+  const manifest = fixture.manifest.concat('\n[tool.pdm.lock]\nformat = "pylock"\n');
+  writeFileSync(fixture.path, manifest);
+  const lockfile = join(fixture.root, "pylock.toml");
+  writeFileSync(lockfile, 'lock-version = "1.0"\n');
+  const result = await runNativeFixture(t, fixture.root);
+  assert.strictEqual(result.success, true, result.errors.join("\n"));
+  assert.strictEqual(result.dependencyDiagnostics?.[0].lockfile, lockfile);
+  assert.strictEqual(result.dependencyDiagnostics?.[0].reason, "invalid-or-unsupported-lockfile");
+  assert.strictEqual(
+    readPdmEntry(fixture).dependents["pdm-fixture"],
+    "urllib3 (dependency usage unknown)",
+  );
+  assert.strictEqual(readFileSync(fixture.lockPath, "utf8"), fixture.lock);
+});
+
+test("pdm: a missing selected pylock falls back to pdm.lock", async (t) => {
+  const fixture = createPdmFixture();
+  const manifest = fixture.manifest.concat('\n[tool.pdm.lock]\nformat = "pylock"\n');
+  writeFileSync(fixture.path, manifest);
+  const result = await runNativeFixture(t, fixture.root);
+  assert.strictEqual(result.success, true, result.errors.join("\n"));
+  assert.strictEqual(
+    readPdmEntry(fixture).dependents["pdm-fixture"],
+    "urllib3 (required by requests)",
+  );
+});
+
+test("pdm: a matching wheel source retains its dependency path", async (t) => {
+  const fixture = createPdmFixture();
+  const manifest = fixture.manifest.replace(
+    "requests==2.32.3",
+    "requests @ https://example.com/requests.whl",
+  );
+  const lock = fixture.lock.replace(
+    'name = "requests"',
+    'name = "requests"\nurl = "https://example.com/requests.whl"',
+  );
+  writeFileSync(fixture.path, manifest);
+  writeFileSync(fixture.lockPath, lock);
+  const result = await runNativeFixture(t, fixture.root);
+  assert.strictEqual(result.success, true, result.errors.join("\n"));
+  assert.strictEqual(
+    readPdmEntry(fixture).dependents["pdm-fixture"],
+    "urllib3 (required by requests)",
+  );
+});
+
+test("pdm: an unsupported editable dev requirement preserves other evidence", async (t) => {
+  const fixture = createPdmFixture();
+  const group =
+    '\n[tool.pdm.dev-dependencies]\nlocal = ["-e git+https://example.org/tool.git#egg=tool"]\n';
+  writeFileSync(fixture.path, fixture.manifest.concat(group));
+  const result = await runNativeFixture(t, fixture.root);
+  assert.strictEqual(result.success, true, result.errors.join("\n"));
+  assert.strictEqual(
+    readPdmEntry(fixture).dependents["pdm-fixture"],
+    "urllib3 (required by requests)",
+  );
+  assert.strictEqual(result.dependencyDiagnostics?.[0].reason, "unverified-lockfile");
+});
+
+test("pdm: an invalid native version value fails before writes", async (t) => {
+  const fixture = createPdmFixture();
+  const manifest = fixture.manifest.replace('urllib3 = "2.2.3"', 'urllib3 = "typo"');
+  writeFileSync(fixture.path, manifest);
+  const result = await runNativeFixture(t, fixture.root);
+  assert.strictEqual(result.success, false);
+  assert.strictEqual(existsSync(fixture.configPath), false);
+  assert.strictEqual(readFileSync(fixture.path, "utf8"), manifest);
+});
 
 beforeEach(() => {
   if (existsSync(TEST_DIR)) {

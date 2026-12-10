@@ -110,6 +110,9 @@ See the [Node.js API reference](https://jeffry.in/pastoralist/docs/api-reference
 | Conda / Mamba / Micromamba | Explicitly selected RC `pinned_packages` or `conda-meta/pinned`                                        |
 | Pixi                       | PyPI dependency overrides in `pixi.toml` or `pyproject.toml`, scoped by environment/platform           |
 | Hatch                      | Environment sources and source inheritance; option overrides remain configuration                      |
+| Maven                      | `dependencyManagement` (including profiles and imported BOMs) across the `pom.xml` reactor             |
+| Gradle                     | `force`, `strictly`/`!!`, `constraints`, `platform`/`enforcedPlatform`, and dependency substitutions   |
+| Bazel (rules_jvm_external) | `maven.install`/`maven.artifact`/`maven.override` tags and `maven_install` in `MODULE.bazel`/WORKSPACE |
 
 Preview Python tracking:
 
@@ -127,6 +130,42 @@ recognized without treating dependencies or lock versions as overrides. Python
 security checks, fixes, best-case selection, and removal remain unsupported.
 The standalone binary includes Python tracking without requiring an installed
 Node.js, Python, or native package manager.
+
+Preview Java tracking:
+
+```sh
+pastoralist --path pom.xml --dry-run
+pastoralist --path build.gradle.kts --dry-run
+pastoralist --path MODULE.bazel --dry-run
+```
+
+Java records use the `Maven` ecosystem and `group:artifact` names. Managed Maven
+versions and forced Gradle or Bazel versions are overrides; BOMs, platforms and
+Gradle constraints are constraints; Bazel `version_conflict_policy = "pinned"`
+artifacts are pins; Gradle substitutions and Bazel `override`/`override_targets`
+are sources. Bazel reads local `load()` labels and uses `maven_install.json` to name
+transitive dependents. Maven and Gradle have no lockfile dependency graph, so their
+usage is reported as unknown. Build files stay unchanged. Java security checks,
+fixes, best-case selection, and removal remain unsupported, as do Gradle version
+catalogs and Bazel module overrides such as `single_version_override`.
+
+> [!IMPORTANT]
+> **JavaScript and Java in the same folder: `package.json` wins.** When a folder has
+> both `package.json` and a Java build file (`pom.xml`, `build.gradle(.kts)`,
+> `settings.gradle(.kts)`, `MODULE.bazel` or `WORKSPACE`) and you run `pastoralist`
+> without `--path`, Pastoralist tracks `package.json` only and ignores the Java build.
+> Existing JavaScript projects that also build with Maven, Gradle or Bazel (for
+> example a Spring Boot app with a bundled frontend) keep working unchanged, including
+> `postinstall` runs. To track the Java build in that folder, pass its file:
+>
+> ```sh
+> pastoralist --path pom.xml
+> ```
+>
+> Java records are written to `.pastoralistrc`. Once that file exists, later
+> `package.json` runs share it: Java entries are kept and npm entries are written
+> there, tagged `"ecosystem": "npm"`, the same way Python projects share it. A folder
+> with both a Python manifest and a Java build file has no default; pass `--path`.
 
 See the [package-manager reference](https://jeffry.in/pastoralist/docs/api-reference/#other-package-managers) for details.
 

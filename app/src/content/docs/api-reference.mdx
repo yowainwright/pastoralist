@@ -41,8 +41,14 @@ summary mode and does not modify `package.json`.
 > Type: **`string`**
 > Default: auto-detect the project manifest
 
-Select `package.json`, a supported Python manifest, a requirements file, or Conda pins. If the directory contains both
-a JavaScript project and a Python project, pass the path to the one you want to track.
+Select `package.json`, a supported Python manifest, a requirements file, Conda pins, or a Java build file
+(`pom.xml`, `build.gradle(.kts)`, `settings.gradle(.kts)`, `MODULE.bazel`, `WORKSPACE`, or a `.bzl` file). If the
+directory contains both a JavaScript project and a Python project, or both a Python project and a Java build, pass
+the path to the one you want to track.
+
+**`package.json` wins over Java build files.** If the directory contains `package.json` and a Java build file and
+`--path` is omitted, Pastoralist tracks `package.json` and ignores the Java build, exactly as before Java support
+existed. Pass `--path pom.xml` (or the Gradle or Bazel file) to track the Java build instead.
 If uv and PDM both claim the Python manifest, Pastoralist reports an ambiguity before writing.
 
 Alias: `-p`.
@@ -620,6 +626,53 @@ and never imports `setup.py` or scans the active/home environment.
 
 ```bash
 pastoralist --path pyproject.toml --dry-run # Previews the uv override appendix.
+```
+
+### JavaScript and Java in the same directory
+
+> **`package.json` wins.** Without `--path`, a directory that has both `package.json` and a Java build file
+> (`pom.xml`, `build.gradle(.kts)`, `settings.gradle(.kts)`, `MODULE.bazel` or `WORKSPACE`) is tracked as a
+> JavaScript project. The Java build is not read, and npm output is identical to a directory without Java files,
+> so existing installs and `postinstall` runs are unaffected.
+
+| Directory contains                          | `pastoralist` without `--path`            |
+| ------------------------------------------- | ----------------------------------------- |
+| `package.json` and a Java build file        | Tracks `package.json`; Java build ignored |
+| A Java build file, no `package.json`        | Tracks the Java build                     |
+| A Python manifest and a Java build          | Fails: `Multiple ecosystems detected`     |
+| `package.json` and a Python manifest        | Fails: `Multiple ecosystems detected`     |
+| Several Java build tools, no `package.json` | Fails: `Ambiguous Java build tools`       |
+
+To track the Java build in a mixed directory, select it explicitly:
+
+```bash
+pastoralist --path pom.xml # or build.gradle.kts, MODULE.bazel, WORKSPACE
+```
+
+Java records go to `.pastoralistrc` (or `appendixSource`). Once that file exists, `package.json` runs share it:
+Java entries are preserved and npm entries are written alongside them with `"ecosystem": "npm"`, as with Python.
+
+Java tracking supports the following native inputs:
+
+| Manager                    | Declarations                                                                                                                                                                                                                                                                                                                               |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Maven                      | `dependencyManagement` versions become overrides and `scope=import` BOMs become constraints, including `<profiles>` (scope `profile:<id>`). Properties resolve from the POM and its local parent chain; `<modules>` are followed within the project root.                                                                                  |
+| Gradle                     | Groovy and Kotlin DSL. `resolutionStrategy.force`, `strictly`, `!!` and `force = true` become overrides; `constraints {}`, `platform` and `enforcedPlatform` become constraints; `dependencySubstitution` becomes a source. Reads `gradle.properties`, `ext`, local variables and `settings.gradle` includes.                              |
+| Bazel (rules_jvm_external) | Bzlmod `maven.install`, `maven.artifact`, `maven.amend_artifact` and `maven.override`, and WORKSPACE `maven_install` with `maven.artifact` specs. `force_version` becomes an override, `boms` constraints, `version_conflict_policy = "pinned"` pins and override targets sources. Non-default repositories use scope `repository:<name>`. |
+
+Java declarations use the `Maven` ecosystem and `group:artifact` names. Starlark is read,
+never executed: constants, string concatenation and `%` formatting resolve, and local
+`load()` and `include()` labels are followed inside the workspace; external repositories
+are ignored. Bazel reads `maven_install.json` (v1, v2 and v3) to name transitive
+dependents; a missing lockfile is reported as a diagnostic. Maven and Gradle have no
+lockfile dependency graph, so usage stays unknown. Build files are never modified.
+
+Java security checks, fixes, best-case selection and automatic removal fail before
+writes. Gradle version catalogs, remote Maven parents and Bazel module overrides such as
+`single_version_override` are not read.
+
+```bash
+pastoralist --path MODULE.bazel --dry-run # Previews the Bazel override appendix.
 ```
 
 ## Examples

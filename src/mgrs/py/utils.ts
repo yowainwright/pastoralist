@@ -6,6 +6,7 @@ import { sync } from "../../utils/glob";
 import { isRecord } from "../../utils";
 import type { Options } from "../../types";
 import type { PythonDeclaration, PythonManager, PythonProject } from "./types";
+import type { EcosystemDeclaration, NativeManager } from "../types";
 
 const PYTHON_DIRECT_REFERENCE = /^((?:\[[^\]]+\])?\s*@\s*)(\S+)([\s\S]*)$/;
 const PYTHON_URLS = /(["'])([a-z][a-z0-9+.-]*):\/\/[^\s<>]*?\1|[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi;
@@ -25,8 +26,8 @@ export const isCondaPinFile = (path: string): boolean => {
 };
 
 export const pythonDeclarationKey = (
-  manager: PythonManager,
-  declaration: PythonDeclaration,
+  manager: NativeManager,
+  declaration: EcosystemDeclaration,
 ): string => {
   const { ecosystem, kind, source, scope, name, value } = declaration;
   const legacyManager = manager === "uv" || manager === "pdm";

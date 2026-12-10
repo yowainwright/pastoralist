@@ -3167,6 +3167,35 @@ test("pip: constraints are not override applications", async (t) => {
   assert.equal(result.hasUnusedOverrides, false);
   assert.equal(readFileSync(path, "utf8"), requirements);
 });
+
+[
+  "demo (==1.2.3)",
+  "demo ( == 1.2.3 ) ; python_version < '3.12'",
+  "demo[secure] (===1.2.3)",
+].forEach((requirement) => {
+  test(`pip: tracks the parenthesized exact pin ${requirement}`, async (t) => {
+    const fixture = createUvFixture();
+    const path = join(fixture.root, "requirements.txt");
+    const content = requirement + "\n";
+    writeFileSync(path, content);
+    const result = await runNativeFixture(t, fixture.root, { path: "requirements.txt" });
+    assert.equal(result.success, true, result.errors.join("\n"));
+    assert.equal(result.nativeDeclarations?.length, 1);
+    assert.equal(result.nativeDeclarations?.[0].kind, "pin");
+    assert.equal(Object.keys(readNativeAppendix(fixture.root)).length, 1);
+    assert.equal(readFileSync(path, "utf8"), content);
+  });
+});
+
+test("pip: parenthesized ranges and wildcards are not exact pins", async (t) => {
+  const fixture = createUvFixture();
+  const content = "demo (>=1.2.3)\nother[secure] (==1.*)\n";
+  writeFileSync(join(fixture.root, "requirements.txt"), content);
+  const result = await runNativeFixture(t, fixture.root, { path: "requirements.txt" });
+  assert.equal(result.success, true, result.errors.join("\n"));
+  assert.deepEqual(result.nativeDeclarations, []);
+});
+
 test("pdm: workspace overrides retain member attribution", async (t) => {
   const fixture = createPdmWorkspaceFixture();
   const result = await runNativeFixture(t, fixture.root);
@@ -3209,6 +3238,22 @@ test("pdm: configured override file loads before tracking", async (t) => {
   assert.equal(result.nativeDeclarations?.[0].value, "==2.2.3");
   assert.equal(result.nativeDeclarations?.[0].source, "overrides.txt");
   assert.match(readFileSync(fixture.configPath, "utf8"), /required by requests/);
+  assert.equal(readFileSync(join(fixture.root, "overrides.txt"), "utf8"), source);
+});
+
+test("pdm: URL override files retain transitive dependency attribution", async (t) => {
+  const fixture = createPdmFixture();
+  const source = "urllib3 @ https://example.org/urllib3.whl\n";
+  const packages =
+    '[[package]]\nname="requests"\nversion="2.32.3"\ndependencies=["urllib3<2"]\n[[package]]\nname="urllib3"\nversion="2.2.3"\nurl="https://example.org/urllib3.whl"\n';
+  writePdmPackages(fixture, packages);
+  writeFileSync(join(fixture.root, "overrides.txt"), source);
+  writeFileSync(fixture.configPath, '{"overrideSource":"overrides.txt"}');
+  const result = await runNativeFixture(t, fixture.root, { compactAppendix: false });
+  assert.equal(result.success, true, result.errors.join("\n"));
+  assert.equal(result.nativeDeclarations?.[0].value, "@ https://example.org/urllib3.whl");
+  const entry = Object.values(readNativeAppendix(fixture.root))[0];
+  assert.match(entry.dependents?.["pdm-fixture"] ?? "", /required by requests/);
   assert.equal(readFileSync(join(fixture.root, "overrides.txt"), "utf8"), source);
 });
 

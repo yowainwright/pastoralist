@@ -34,6 +34,31 @@ test("pip: nested includes retain constraints, markers, continuations and hashes
   assert.match(entries[1].requirement, /#sha256=ab$/);
   assert.equal(entries[2].constraint, true);
 });
+
+const includeFlags = [
+  { constraint: "-c", requirement: "-r" },
+  { constraint: "--constraint", requirement: "--requirement" },
+];
+
+includeFlags.forEach(({ constraint, requirement }) => {
+  test(`pip: ${requirement} resets nested ${constraint} mode without changing its parent`, (t) => {
+    const root = fixture();
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const path = resolve(root, "requirements.txt");
+    writeFileSync(path, `${constraint} constraints.txt\nroot>=1\n`);
+    writeFileSync(resolve(root, "constraints.txt"), `${requirement} base.txt\nlimited<2\n`);
+    writeFileSync(resolve(root, "base.txt"), "demo>=1\n");
+    const entries = readPythonRequirementFile(path, root);
+    const modes = entries.map((entry) => [entry.requirement, entry.constraint]);
+    const expected = [
+      ["demo>=1", false],
+      ["limited<2", true],
+      ["root>=1", false],
+    ];
+    assert.deepEqual(modes, expected);
+  });
+});
+
 rejected.forEach((content) => {
   test(`pip: rejects unsafe or unsupported input ${content}`, (t) => {
     const root = fixture();

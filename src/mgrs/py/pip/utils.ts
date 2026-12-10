@@ -99,7 +99,7 @@ const readIncludedFile = (
   const selected = match[2].replace(/^(["'])(.*)\1$/, "$2");
   const remote = /^[a-z][a-z0-9+.-]*:/i.test(selected);
   if (remote) throw new Error("Remote requirement includes are unsupported");
-  const constraint = context.constraint || /^(?:-c|--constraint)/.test(match[1]);
+  const constraint = /^(?:-c|--constraint)/.test(match[1]);
   const nested = Object.assign({}, context, { constraint });
   const target = resolve(dirname(path), selected);
   const entries = readRequirementFile(target, nested);

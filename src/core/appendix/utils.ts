@@ -23,6 +23,7 @@ import { getDependencyUsage, type DependencyUsage } from "../dep-tracker";
 import {
   APPENDIX_SEMVER_PATTERN,
   NPM_ALIAS_PREFIX,
+  NO_DEPENDENTS,
   OVERRIDE_PARENT_SEPARATOR_PATTERN,
   PACKAGE_NAME_PATTERN,
   REQUIRED_BY_DEPENDENT_LIMIT,
@@ -39,6 +40,12 @@ import {
   UNUSED_OVERRIDE_LABEL,
   UNKNOWN_DEPENDENCY_LABEL,
 } from "./constants";
+
+type AmbiguousPathContext = {
+  dependencyGraph?: Record<string, string[]>;
+  dependencyGraphAmbiguousParents?: Record<string, string[]>;
+  directDeps?: Set<string>;
+};
 
 const getReasonFromSecurityDetails = (
   packageName: string,
@@ -320,8 +327,6 @@ export const parseOverridePackageName = (overrideKey: string): string => {
   return overridePackageName;
 };
 
-const NO_DEPENDENTS: string[] = [];
-
 const unseenParents = (
   frontier: string[],
   dependencyGraph: Record<string, string[]>,
@@ -391,12 +396,6 @@ export const findTopLevelDependents = (
   }
   const sorted = Array.from(topLevel).toSorted();
   return sorted;
-};
-
-type AmbiguousPathContext = {
-  dependencyGraph?: Record<string, string[]>;
-  dependencyGraphAmbiguousParents?: Record<string, string[]>;
-  directDeps?: Set<string>;
 };
 
 export const hasAmbiguousPathToTopLevel = (
@@ -688,8 +687,9 @@ const carryPreviousItem = (
 ): AppendixItem => {
   if (!previous) return item;
   const ledger = carryLedger(item, previous);
-  const { dependents } = item;
-  const carried = Object.assign({}, previous, { dependents, ledger });
+  const { dependents, native } = item;
+  const provenance = native ? { native } : undefined;
+  const carried = Object.assign({}, previous, provenance, { dependents, ledger });
   return carried;
 };
 
@@ -886,6 +886,11 @@ const getAddedDate = (item: AppendixItem, addedDate?: string): string => {
 const compactAppendixItem = (item: AppendixItem, addedDate?: string) => {
   if (!canBeCompacted(item)) return item;
   const date = getAddedDate(item, addedDate);
+  if (item.native) {
+    const { ecosystem, native } = item;
+    const compact = { addedDate: date, ecosystem, native };
+    return compact;
+  }
   if (item.ecosystem) {
     const { ecosystem } = item;
     const compact = { addedDate: date, ecosystem };

@@ -1,0 +1,2 @@
+pinned_packages:
+  - numpy=1.26.*

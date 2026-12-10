@@ -231,7 +231,21 @@ jobs:
     strategy:
       matrix:
         package-manager:
-          [pnpm, npm, yarn, pnpm-yaml, external-config, js-mgrs, sveltekit2, python, pdm]
+          [
+            pnpm,
+            npm,
+            yarn,
+            pnpm-yaml,
+            external-config,
+            js-mgrs,
+            sveltekit2,
+            python,
+            pdm,
+            pip,
+            conda,
+            pixi,
+            python-capabilities,
+          ]
       fail-fast: false
 
     name: e2e (${{ matrix.package-manager }})

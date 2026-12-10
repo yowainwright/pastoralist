@@ -1,0 +1,11 @@
+[project]
+name = "workspace-root"
+version = "1.0.0"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.uv]
+override-dependencies = ["urllib3==2.2.3"]
+
+[tool.uv.workspace]
+members = ["packages/*"]

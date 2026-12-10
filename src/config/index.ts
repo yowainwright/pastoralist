@@ -19,8 +19,13 @@ import { CONFIG_FILES, SECURITY_CONFIG_FIELDS, UNSUPPORTED_TYPESCRIPT_CONFIG } f
 import { validateConfig } from "./validation";
 import { isRecord, parsePackageJson } from "../utils";
 import { loadTargetAppendix, resolveAppendixTarget } from "../core/appendix";
-import { assertPythonTrackingOptions, detectPythonManager, loadPythonProject } from "../mgrs/py";
-import { PYTHON_MANIFEST_FILENAME } from "../mgrs/py/constants";
+import {
+  assertPythonTrackingOptions,
+  detectPythonManager,
+  resolvePythonInput,
+  loadPythonProject,
+} from "../mgrs/py";
+import { isCondaPinFile, isPythonInput, pythonWorkspacePath } from "../mgrs/py/utils";
 import type { NativeProject } from "../mgrs/types";
 
 const configCache = new Map<string, LoadedConfig>();
@@ -206,8 +211,10 @@ const mergeAppendixEntry = (
   const patches = mergePatches(existingItem, value);
   const ledger = value.ledger || existingItem.ledger;
   const ecosystem = value.ecosystem ?? existingItem.ecosystem;
+  const native = value.native ?? existingItem.native;
   const appendixEntry: AppendixItem = { dependents, patches, ledger };
   if (ecosystem) appendixEntry.ecosystem = ecosystem;
+  if (native) appendixEntry.native = native;
   return appendixEntry;
 };
 
@@ -219,9 +226,29 @@ const assertMatchingAppendixEcosystem = (
   const existingEcosystem = existing.ecosystem ?? "npm";
   const incomingEcosystem = incoming.ecosystem ?? "npm";
   const matchesEcosystem = existingEcosystem === incomingEcosystem;
-  if (matchesEcosystem) return;
+  if (matchesEcosystem) {
+    assertMatchingNativeOwner(key, existing.native, incoming.native);
+    return;
+  }
   throw new Error(
     `Appendix key belongs to another ecosystem: ${key}. Use a separate appendixSource.`,
+  );
+};
+
+const assertMatchingNativeOwner = (
+  key: string,
+  existing: AppendixItem["native"],
+  incoming: AppendixItem["native"],
+): void => {
+  if (!existing) return;
+  if (!incoming) return;
+  const fields = ["manager", "ecosystem", "kind", "source", "scope", "name", "value"] as const;
+  const same = fields.every((field) => existing[field] === incoming[field]);
+  const matchingRoot = existing.root === incoming.root;
+  const matches = same && matchingRoot;
+  if (matches) return;
+  throw new Error(
+    `Appendix key belongs to another native owner: ${key}. Use a separate appendixSource.`,
   );
 };
 
@@ -398,7 +425,7 @@ const mergeExternalConfig = async (
   packageConfig: PastoralistJSON,
   deps: Pick<CliConfigDeps, "loadConfig" | "loadConfigWithSource">,
 ): Promise<MergedExternalConfig> => {
-  const configRoot = options.root || dirname(resolve(path));
+  const configRoot = options.root || options.nativeProject?.root || dirname(resolve(path));
   const loaded = await loadMergedConfig(configRoot, packageConfig, deps);
   assertNativeAppendixTarget(options, loaded);
   const pastoralist = createPastoralistField(loaded.config);
@@ -462,20 +489,23 @@ const resolveCliManifestPath = (options: Options): string => {
   }
   const root = options.root || process.cwd();
   const hasJavaScriptManifest = existsSync(resolve(root, "package.json"));
-  const pythonManager = detectPythonManager(root, hasJavaScriptManifest);
-  const isMixed = pythonManager && hasJavaScriptManifest;
+  const python = resolvePythonInput(root);
+  const isMixed = python && hasJavaScriptManifest;
   if (isMixed)
     throw new Error(
       "Multiple ecosystems detected; select --path pyproject.toml or --path package.json",
     );
-  const filename = pythonManager ? PYTHON_MANIFEST_FILENAME : "package.json";
-  const path = resolvePathFromRoot(filename, options.root);
+  const path = python ?? resolvePathFromRoot("package.json", options.root);
   return path;
 };
 
-const loadProjectInput = (path: string, deps: Pick<CliConfigDeps, "resolveJSON">) => {
-  if (basename(path) === PYTHON_MANIFEST_FILENAME) {
-    const project = loadPythonProject(resolve(path));
+const loadProjectInput = async (path: string, deps: CliConfigDeps, root: string) => {
+  const absolute = resolve(path);
+  const native = isPythonInput(absolute);
+  if (native) {
+    const placeholder = { name: "root", version: "" };
+    const external = await loadMergedConfig(root, placeholder, deps);
+    const project = loadPythonProject(resolve(path), external.config?.overrideSource, root);
     const appendixEcosystem = "PyPI" as const;
     const nativeInput = Object.assign({}, project, { appendixEcosystem });
     return nativeInput;
@@ -483,12 +513,22 @@ const loadProjectInput = (path: string, deps: Pick<CliConfigDeps, "resolveJSON">
   const config = loadPackageConfig(path, deps);
   const isMixed = existsSync(resolve(dirname(path), "pyproject.toml"));
   const appendixEcosystem: AppendixItem["ecosystem"] = isMixed ? "npm" : undefined;
-  const project = {
-    config,
-    nativeProject: undefined,
-    appendixEcosystem,
-  };
+  const project = { config, nativeProject: undefined, appendixEcosystem };
   return project;
+};
+
+const nativeInputRoot = (path: string): string => {
+  const input = resolve(path);
+  const directory = dirname(input);
+  const condaPins = isCondaPinFile(input);
+  const fallback = condaPins ? dirname(directory) : directory;
+  if (basename(input) !== "pyproject.toml") return fallback;
+  const manager = detectPythonManager(directory, false, true);
+  const workspace = manager === "uv" || manager === "pdm";
+  if (!workspace) return directory;
+  const manifest = pythonWorkspacePath(input, manager);
+  const root = dirname(manifest);
+  return root;
 };
 
 const withNativeAppendixTarget = (
@@ -498,7 +538,8 @@ const withNativeAppendixTarget = (
 ): MergedExternalConfig => {
   if (!nativeProject) return loaded;
   if (loaded.appendixTarget) return loaded;
-  const targetPath = resolve(dirname(path), ".pastoralistrc");
+  const projectRoot = nativeProject.root ?? dirname(path);
+  const targetPath = resolve(projectRoot, ".pastoralistrc");
   const appendixTarget = { path: targetPath };
   const pastoralist = mergeTargetAppendix(loaded.config.pastoralist, undefined, appendixTarget);
   const config = Object.assign({}, loaded.config, { pastoralist });
@@ -512,7 +553,8 @@ export const loadCliConfig = async (
   deps: CliConfigDeps,
 ): Promise<LoadedCliConfig> => {
   const path = resolveCliManifestPath(options);
-  const { config: packageConfig, ...projectOptions } = loadProjectInput(path, deps);
+  const root = options.root || nativeInputRoot(path);
+  const { config: packageConfig, ...projectOptions } = await loadProjectInput(path, deps, root);
   const inputOptions = Object.assign({}, options, projectOptions);
   const external = await mergeExternalConfig(path, inputOptions, packageConfig, deps);
   const loaded = withNativeAppendixTarget(external, path, projectOptions.nativeProject);

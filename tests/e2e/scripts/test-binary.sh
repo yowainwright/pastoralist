@@ -88,6 +88,91 @@ test_uv_saved_ledger() {
   printf '[PASS] binary uv preserves nested ledger and permissions\n'
 }
 
+test_conda_tracking() {
+  conda_project="$temp_dir/conda"
+  mkdir -p "$conda_project"
+  cp tests/e2e/fixtures/conda/pins.yaml "$conda_project/pins.yaml"
+  run_binary --root "$conda_project" --path pins.yaml --dry-run --outputFormat json >"$temp_dir/conda-dry.json"
+  grep -Fq '"success":true' "$temp_dir/conda-dry.json" || fail "binary Conda dry run"
+  [ ! -e "$conda_project/.pastoralistrc" ] || fail "binary Conda dry run wrote a ledger"
+  run_binary --root "$conda_project" --path pins.yaml --outputFormat json >"$temp_dir/conda-result.json"
+  grep -Fq '"ecosystem":"Conda"' "$temp_dir/conda-result.json" || fail "binary Conda pin"
+  [ -f "$conda_project/.pastoralistrc" ] || fail "binary Conda did not write a ledger"
+  cmp tests/e2e/fixtures/conda/pins.yaml "$conda_project/pins.yaml" || fail "binary Conda input changed"
+  test_python_repeat conda pins.yaml
+  test_conda_invalid_yaml
+  printf '[PASS] binary Conda tracking without Node.js or Python\n'
+}
+
+test_pixi_tracking() {
+  pixi_project="$temp_dir/pixi"
+  mkdir -p "$pixi_project"
+  cp tests/e2e/fixtures/pixi/pixi.toml "$pixi_project/pixi.toml"
+  cp tests/e2e/fixtures/pixi/pixi.lock "$pixi_project/pixi.lock"
+  run_binary --root "$pixi_project" --dry-run --outputFormat json >"$temp_dir/pixi-dry.json"
+  grep -Fq '"success":true' "$temp_dir/pixi-dry.json" || fail "binary Pixi dry run"
+  [ ! -e "$pixi_project/.pastoralistrc" ] || fail "binary Pixi dry run wrote a ledger"
+  run_binary --root "$pixi_project" --outputFormat json >"$temp_dir/pixi-result.json"
+  grep -Fq '"overrideCount":5' "$temp_dir/pixi-result.json" || fail "binary Pixi overrides"
+  [ -f "$pixi_project/.pastoralistrc" ] || fail "binary Pixi did not write a ledger"
+  cmp tests/e2e/fixtures/pixi/pixi.toml "$pixi_project/pixi.toml" || fail "binary Pixi input changed"
+  cmp tests/e2e/fixtures/pixi/pixi.lock "$pixi_project/pixi.lock" || fail "binary Pixi lock changed"
+  test_python_repeat pixi pixi.toml
+  printf '[PASS] binary Pixi tracking without Node.js or Python\n'
+}
+
+test_python_repeat() {
+  repeat_manager="${1:?}" repeat_input="${2:?}"
+  repeat_project="$temp_dir/$repeat_manager"
+  repeat_ledger="$repeat_project/.pastoralistrc"
+  node -e 'const fs=require("node:fs");const file=process.argv[1];const data=JSON.parse(fs.readFileSync(file,"utf8"));Object.values(data.appendix).forEach(record=>record.ledger={addedDate:"2026-01-01",reason:"Binary tracking",keep:true});fs.writeFileSync(file,JSON.stringify(data,null,2)+"\n");' "$repeat_ledger"
+  cp "$repeat_ledger" "$temp_dir/$repeat_manager-saved.json"
+  run_binary --root "$repeat_project" --path "$repeat_input" --outputFormat json >"$temp_dir/$repeat_manager-repeat.json"
+  grep -Fq '"updated":false' "$temp_dir/$repeat_manager-repeat.json" || fail "binary $repeat_manager repeat run"
+  cmp "$temp_dir/$repeat_manager-saved.json" "$repeat_ledger" || fail "binary $repeat_manager metadata changed"
+}
+
+test_conda_invalid_yaml() {
+  cp "$conda_project/.pastoralistrc" "$temp_dir/conda-before-invalid.json"
+  printf 'pinned_packages: !unsupported [numpy]\n' >"$conda_project/pins.yaml"
+  if run_binary --root "$conda_project" --path pins.yaml --outputFormat json >"$temp_dir/conda-invalid.json"; then
+    fail "binary accepted unsupported YAML tag"
+  fi
+  grep -Fq 'Invalid YAML' "$temp_dir/conda-invalid.json" || fail "binary Conda invalid YAML diagnostic"
+  cmp "$conda_project/.pastoralistrc" "$temp_dir/conda-before-invalid.json" || fail "binary invalid YAML changed ledger"
+  cp tests/e2e/fixtures/conda/pins.yaml "$conda_project/pins.yaml"
+  printf '[PASS] binary invalid YAML preserves ledger\n'
+}
+
+test_python_tracking() {
+  manager="${1:?}" input="${2:?}" count="${3:?}"
+  manager_project="$temp_dir/$manager"
+  mkdir -p "$manager_project"
+  cp -R "tests/e2e/fixtures/$manager/." "$manager_project/"
+  run_binary --root "$manager_project" --path "$input" --dry-run --outputFormat json >"$temp_dir/$manager-dry.json"
+  grep -Fq '"success":true' "$temp_dir/$manager-dry.json" || fail "binary $manager dry run"
+  [ ! -e "$manager_project/.pastoralistrc" ] || fail "binary $manager dry run wrote a ledger"
+  run_binary --root "$manager_project" --path "$input" --outputFormat json >"$temp_dir/$manager-result.json"
+  grep -Fq '"success":true' "$temp_dir/$manager-result.json" || fail "binary $manager tracking"
+  grep -Fq "\"overrideCount\":$count" "$temp_dir/$manager-result.json" || fail "binary $manager override count"
+  cmp "tests/e2e/fixtures/$manager/$input" "$manager_project/$input" || fail "binary $manager input changed"
+  printf '[PASS] binary %s tracking without Node.js or Python\n' "$manager"
+}
+
+test_yarn_tracking() {
+  yarn_project="$temp_dir/yarn"
+  mkdir -p "$yarn_project"
+  cp tests/e2e/fixtures/yarn-package.json "$yarn_project/package.json"
+  cp tests/e2e/fixtures/root-yarn.lock "$yarn_project/yarn.lock"
+  run_binary --root "$yarn_project" --dry-run --outputFormat json >"$temp_dir/yarn-result.json" 2>"$temp_dir/yarn-stderr.log"
+  grep -Fq '"success":true' "$temp_dir/yarn-result.json" || fail "binary Yarn tracking"
+  grep -Fq '"overrideCount":1' "$temp_dir/yarn-result.json" || fail "binary Yarn override"
+  [ ! -s "$temp_dir/yarn-stderr.log" ] || fail "binary Yarn compiler fallback"
+  cmp tests/e2e/fixtures/yarn-package.json "$yarn_project/package.json" || fail "binary Yarn manifest changed"
+  cmp tests/e2e/fixtures/root-yarn.lock "$yarn_project/yarn.lock" || fail "binary Yarn lock changed"
+  printf '[PASS] binary Yarn discovery and graph without Node.js\n'
+}
+
 main() {
   build_binary
   isolate_binary
@@ -98,6 +183,14 @@ main() {
   test_dry_run
   test_uv_tracking
   test_uv_saved_ledger
+  test_conda_tracking
+  test_pixi_tracking
+  test_python_tracking pdm pyproject.toml 1
+  test_python_tracking pip requirements.txt 0
+  test_python_tracking hatch hatch.toml 0
+  test_python_tracking poetry pyproject.toml 0
+  test_python_tracking pipenv Pipfile 0
+  test_yarn_tracking
 }
 
 main "$@"

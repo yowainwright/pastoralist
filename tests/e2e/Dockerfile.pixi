@@ -1,0 +1,11 @@
+FROM ghcr.io/prefix-dev/pixi:0.86.0@sha256:6cfb5a02a0574a627495fd4b31e639342f8888d4fd54430072e09307c10f8a50 AS pixi
+FROM node:26-alpine@sha256:aadf416b2cdce311a8811ba3f0608a61b77dbf997500e2eafe781b51f6a0b019
+RUN apk add --no-cache bash jq
+COPY --from=pixi /usr/local/bin/pixi /usr/local/bin/pixi
+WORKDIR /app
+COPY dist/ ./pastoralist/
+COPY package.json ./pastoralist/package.json
+COPY tests/e2e/fixtures/pixi/ ./fixtures/
+COPY tests/e2e/scripts/python-tracking.sh ./tests/e2e/scripts/python-tracking.sh
+COPY tests/e2e/scripts/test-pixi.sh ./test.sh
+CMD ["bash", "/app/test.sh"]

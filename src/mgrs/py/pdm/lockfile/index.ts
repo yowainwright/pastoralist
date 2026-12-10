@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { satisfies, validRange } from "@renovatebot/pep440";
+import { isRecord } from "../../../../utils";
 import {
   trackDependencies,
   type DependencyDiagnostic,
@@ -76,8 +77,11 @@ const unknownTracking = (manifest: DependencyManifest, diagnostic: DependencyDia
 };
 
 const lockedPackages = (path: string): PdmPackage[] => {
-  if (basename(path) !== PDM_LOCK_FILENAME) throw new Error("Unsupported PDM lockfile format");
   const lock = readPythonToml(path);
+  if (basename(path) !== PDM_LOCK_FILENAME) {
+    const packages = pylockPackages(lock);
+    return packages;
+  }
   const metadata = pdmTable(lock.metadata);
   const supported = metadata.lock_version === "4.6.0" && Array.isArray(lock.package);
   if (!supported) throw new Error("Unsupported PDM lockfile format");
@@ -98,13 +102,88 @@ const indexPackages = (locked: PdmPackage[]) => {
 };
 
 const graphEntry = (pkg: PdmPackage, context: PdmGraphContext) => {
-  const dependencies = pkg.dependencies.flatMap((requirement) =>
+  const resolved = pkg.dependencies.flatMap((requirement) =>
     resolveReference(requirement, context),
   );
+  const dependencies = pkg.auditDependencies ?? resolved;
   const { name } = pkg;
   const instance: DependencyPackageInstance = { name, dependencies };
   const entry: [string, DependencyPackageInstance] = [pkg.id, instance];
   return entry;
+};
+
+const pylockPackages = (lock: Record<string, unknown>): PdmPackage[] => {
+  const supported = lock["lock-version"] === "1.0" && Array.isArray(lock.packages);
+  if (!supported) throw new Error("Unsupported pylock format");
+  const entries = (lock.packages as unknown[]).map(pdmTable);
+  const packages = entries.map((entry) => pylockPackage(entry, entries));
+  return packages;
+};
+
+const pylockPackage = (
+  entry: Record<string, unknown>,
+  entries: Record<string, unknown>[],
+): PdmPackage => {
+  const name = normalizePythonName(String(entry.name ?? ""));
+  if (!name) throw new Error("Invalid pylock package name");
+  const hasVersion = typeof entry.version === "string";
+  const version = hasVersion ? (entry.version as string) : "";
+  const id = pylockIdentity(entry);
+  const auditDependencies = pylockDependencies(entry, entries);
+  const conditional = entry.marker !== undefined;
+  const dependencies: string[] = [];
+  const identity = { id, name, version, conditional };
+  const evidence = { extras: "", url: undefined, dependencies, auditDependencies };
+  const pkg = Object.assign({}, identity, evidence);
+  return pkg;
+};
+
+const pylockIdentity = (entry: Record<string, unknown>): string => {
+  const { dependencies: _, ...identity } = entry;
+  const id = JSON.stringify(identity);
+  return id;
+};
+
+const pylockDependencies = (
+  entry: Record<string, unknown>,
+  packages: Record<string, unknown>[],
+): string[] => {
+  const empty: string[] = [];
+  if (entry.marker !== undefined) return empty;
+  if (entry.dependencies === undefined) return empty;
+  if (!Array.isArray(entry.dependencies)) throw new Error("Invalid pylock audit dependencies");
+  const ids = entry.dependencies.flatMap((input) => resolvePylockReference(input, packages));
+  return ids;
+};
+
+const resolvePylockReference = (input: unknown, packages: Record<string, unknown>[]): string[] => {
+  const reference = pdmTable(input);
+  const empty: string[] = [];
+  const matches = packages.filter((pkg) => matchesPylockReference(reference, pkg));
+  const unique = matches.length === 1 && matches[0].marker === undefined;
+  if (!unique) return empty;
+  const id = pylockIdentity(matches[0]);
+  const ids = [id];
+  return ids;
+};
+
+const matchesPylockReference = (
+  reference: Record<string, unknown>,
+  pkg: Record<string, unknown>,
+): boolean => {
+  const fields = Object.keys(reference);
+  const matches = fields.every((key) => {
+    const expected = reference[key];
+    const actual = pkg[key];
+    const nested = isRecord(expected) && isRecord(actual);
+    if (nested) {
+      const nestedMatches = matchesPylockReference(expected, actual);
+      return nestedMatches;
+    }
+    const equal = JSON.stringify(actual) === JSON.stringify(expected);
+    return equal;
+  });
+  return matches;
 };
 
 const rootPackages = (

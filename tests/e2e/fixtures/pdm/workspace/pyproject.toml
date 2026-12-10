@@ -1,0 +1,11 @@
+[project]
+name = "pdm-workspace"
+version = "1.0.0"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.pdm.resolution.overrides]
+urllib3 = "2.2.3"
+
+[tool.pdm.workspace]
+members = ["packages/*"]

@@ -3,7 +3,12 @@ import { dirname, resolve } from "node:path";
 import { validRange } from "@renovatebot/pep440";
 import type { DependencyManifest } from "../../../core/dep-tracker";
 import { getStringField, isRecord } from "../../../utils";
-import { normalizePythonName, pythonRequirement } from "../utils";
+import {
+  normalizePythonName,
+  pythonRequirement,
+  pythonGroups,
+  sanitizePythonValue,
+} from "../utils";
 import { PDM_LOCK_FILENAME } from "./constants";
 
 export const declaresPdm = (document: Record<string, unknown>): boolean => {
@@ -15,14 +20,14 @@ export const declaresPdm = (document: Record<string, unknown>): boolean => {
 export const readPdmManifest = (path: string, document: Record<string, unknown>) => {
   const project = pdmTable(document.project);
   const settings = pdmSettings(document);
-  if (settings.workspace !== undefined)
-    throw new Error("PDM workspace tracking is not supported yet; select a standalone project");
   const requirements = pdmStrings(project.dependencies).concat(
     groupRequirements(project["optional-dependencies"]),
-    groupRequirements(document["dependency-groups"]),
+    pythonGroups(document["dependency-groups"]),
     groupRequirements(settings["dev-dependencies"]),
   );
-  const dependencies = Object.fromEntries(requirements.flatMap(dependencyEntry));
+  const dependencies = Object.fromEntries(
+    requirements.flatMap((requirement) => dependencyEntry(requirement)),
+  );
   const name = normalizePythonName(getStringField(project, "name") ?? "root");
   const version = getStringField(project, "version") ?? "";
   const manifestPath = resolve(path);
@@ -99,13 +104,14 @@ const overrideEntry = ([name, value]: [string, unknown]): [string, string] => {
   const specifier = pdmOverrideSpecifier(value);
   if (specifier === undefined) throw new Error(`Unsupported PDM override value for ${name}`);
   const normalized = normalizePythonName(name);
-  const entry: [string, string] = [normalized, value];
+  const safe = sanitizePythonValue(value);
+  const entry: [string, string] = [normalized, safe];
   return entry;
 };
 
 const groupRequirements = (value: unknown): string[] => {
   const groups = pdmTable(value);
-  const requirements = Object.values(groups).flatMap(pdmStrings);
+  const requirements = Object.values(groups).flatMap((group) => pdmStrings(group));
   return requirements;
 };
 

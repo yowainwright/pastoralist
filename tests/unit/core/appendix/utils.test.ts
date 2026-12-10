@@ -1675,3 +1675,20 @@ test("findTopLevelDependents - stays fast on a wide graph with many lookups", ()
   const elapsed = Date.now() - started;
   assert.ok(elapsed < 5000, `500 lookups took ${elapsed}ms`);
 });
+test("python: declaration kinds survive compact round trips", () => {
+  const native = {
+    manager: "pip",
+    name: "demo",
+    value: "<2",
+    kind: "constraint",
+    source: "constraints.txt",
+    scope: "",
+    ecosystem: "PyPI",
+  } as const;
+  const ledger = { addedDate: "2026-01-01" };
+  const item = { native, ledger, ecosystem: "PyPI" } as const;
+  const compact = toCompactAppendix({ declaration: item });
+  const restored = normalizeAppendix(compact);
+  assert.deepEqual(restored.declaration.native, native);
+  assert.equal(restored.declaration.ledger?.addedDate, "2026-01-01");
+});

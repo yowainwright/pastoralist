@@ -95,7 +95,7 @@ const getRemovableKeys = (
   const overrideNames = new Set(Object.keys(source.overrides));
   const unusedKeys = findUnusedAppendixEntries(appendix, getRootDependencies(config));
   const removableKeys = unusedKeys.filter((key) => {
-    const isNpm = appendix[key].ecosystem !== "PyPI";
+    const isNpm = (appendix[key].ecosystem ?? "npm") === "npm";
     const hasOverride = overrideNames.has(extractPackageNames([key])[0]);
     const removable = isNpm && hasOverride && !skipKeys.has(key);
     return removable;

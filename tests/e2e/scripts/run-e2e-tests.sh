@@ -72,6 +72,10 @@ run_docker_tests() {
   docker compose run --rm e2e-js-mgrs
   docker compose run --rm e2e-python
   docker compose run --rm e2e-pdm
+  docker compose run --rm e2e-pip
+  docker compose run --rm e2e-conda
+  docker compose run --rm e2e-pixi
+  docker compose run --rm e2e-python-capabilities
   docker compose run --rm e2e-js-mgrs bash /app/tests/test-interactive.sh
 
   TEST_EXIT_CODE=$?

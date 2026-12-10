@@ -41,7 +41,7 @@ summary mode and does not modify `package.json`.
 > Type: **`string`**
 > Default: auto-detect the project manifest
 
-Select a `package.json` or uv/PDM `pyproject.toml`. If the directory contains both
+Select `package.json`, a supported Python manifest, a requirements file, or Conda pins. If the directory contains both
 a JavaScript project and a Python project, pass the path to the one you want to track.
 If uv and PDM both claim the Python manifest, Pastoralist reports an ambiguity before writing.
 
@@ -582,23 +582,41 @@ log.error("unexpected error", "method-name", { error: new Error("Example failure
 | uv              | `tool.uv.override-dependencies` in `pyproject.toml`                         |
 | PDM             | `tool.pdm.resolution.overrides` in `pyproject.toml`                         |
 
-In a standalone uv project, Pastoralist tracks global overrides and uses
-`uv.lock` to identify which packages depend on them.
+Python tracking supports the following native inputs:
 
-Standalone PDM projects support manifest-defined overrides and `pdm.lock` format
-`4.6.0`, verified with PDM `2.29.8`. PDM values retain their original version or URL
-syntax. Normalized package names must be unique.
+| Manager                    | Declarations and tested formats                                                                                                                                                                                                                                      |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| uv                         | Root overrides, constraints, declared sources, workspaces and dependency-group includes; lock format 1. Existing standalone coverage uses 0.5.9; newer workspace fixtures use 0.13.13.                                                                               |
+| PDM                        | Manifest overrides, workspaces, dependency-group includes and selected override files; PDM 2.29.8, native lock 4.6.0 and pylock 1.0 snapshots. Workspace support is experimental upstream.                                                                           |
+| pip / pip-tools            | Explicit `.txt`/`.in` inputs, local `-r`/`-c`, continuations, comments, hashes, markers and named URLs; native proof uses pip 26.3 and pip-tools 7.7.0. Exact requirements become pins; ordinary ranges remain dependencies.                                         |
+| Conda / Mamba / Micromamba | Explicit RC `pinned_packages` or `conda-meta/pinned`; Miniforge 26.9.4-2 and Micromamba 2.10.0. MatchSpec channel/version/build identity stays distinct from PyPI.                                                                                                   |
+| Pixi                       | Both manifest layouts, structured PyPI overrides and environment feature precedence; Pixi 0.86.0, lock format 7. The first feature wins, with defaults last. Environment/platform snapshots remain separate; dependency paths and Conda/PyPI bridges remain unknown. |
+| Hatch                      | Static project/environment sources and inheritance, including path/git/URL/index/workspace declarations; Hatch 1.18.2. Environment option `overrides` are configuration. Unresolved source contexts fail before writing.                                             |
+| Poetry / Pipenv            | Manager recognition and capability diagnostics only. Dependencies and locked versions are not native overrides.                                                                                                                                                      |
 
-Both Python managers write the appendix to `.pastoralistrc` without requiring
-`package.json`, and preserve native files. Lock evidence is reported as unverified;
-missing, unsupported, and ambiguous dependency references cannot prove an override
-unused. PDM leaves conditional paths unresolved when Python marker compatibility
-cannot be proved, and does not choose among ambiguous locked package instances.
-Version constraints use PEP 440 semantics; native overrides supersede original
-constraints when matching locked packages. Unsupported individual requirements
-leave other dependency evidence available. Workspace projects, dependency-group includes, `pylock.toml`,
-CLI override files, security operations, and override removal are not supported by
-the initial PDM integration.
+Python writes JSON `.pastoralistrc`, honors `appendixSource`, and preserves native
+files byte-for-byte. Dry runs write nothing. Appendix entries can include `native`
+provenance: manager, ecosystem, kind, source, scope, name and original sanitized
+value. Compact records retain provenance and manual dates/reasons/keep settings.
+
+The standalone binary includes these readers through Scriptc 0.5.1, including the
+native YAML parser. Tracking needs no installed Node.js, Python, or native package manager.
+
+`nativeDeclarations` returns these fields plus each declaration's `key`.
+`overrideCount` counts true overrides; constraints, pins and sources are separate.
+Legacy unscoped uv/PDM overrides retain their `name@value` keys and
+`appliedOverrides` mapping. Scoped declarations use the additive result array.
+
+Lock snapshots stay unverified. Missing, stale, conditional or ambiguous evidence
+cannot prove a declaration unused. PDM pylock dependency edges are optional audit
+information, matched only when native identity is unique. They do not establish
+installation behavior or freshness. Conda specifiers do not use PEP 440.
+
+Python security checks, fixes, best-case selection and automatic removal fail
+before writes. Remote requirement includes, unsupported options/source shapes,
+group/include cycles, symlink escapes, unsupported YAML tags/selectors and
+excessive aliases are rejected. Runtime tracking requires no native executable
+and never imports `setup.py` or scans the active/home environment.
 
 ```bash
 pastoralist --path pyproject.toml --dry-run # Previews the uv override appendix.

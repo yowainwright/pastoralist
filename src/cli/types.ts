@@ -21,6 +21,8 @@ import type { SecurityPhaseResult, SecurityResultSummary } from "./security/type
 export type UpdateOutcome = Pick<
   PastoralistResult,
   | "appliedOverrides"
+  | "nativeDeclarations"
+  | "nativeCapability"
   | "hasUnusedOverrides"
   | "overrideCount"
   | "unusedOverrideCount"

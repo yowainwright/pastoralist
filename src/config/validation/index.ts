@@ -1,14 +1,21 @@
 import {
   APPENDIX_COLLECTION_FIELDS,
+  APPENDIX_ECOSYSTEMS,
   APPENDIX_STRING_ARRAY_FIELDS,
   BEST_CASE_OBJECTIVES,
   BEST_CASE_RISK_AGGREGATIONS,
   BEST_CASE_SEARCH_MODES,
   DEP_PATH_ALIASES,
+  CVE_DETAIL_FIELDS,
   INVALID_CONFIG_STRUCTURE,
+  KEEP_CONSTRAINT_FIELDS,
   LEDGER_BOOLEAN_FIELDS,
   LEDGER_STRING_FIELDS,
+  NATIVE_DECLARATION_FIELDS,
+  NATIVE_DECLARATION_KINDS,
+  NATIVE_DECLARATION_MANAGERS,
   PASTORALIST_SCHEMA_PATH,
+  PROJECT_REASON_FIELDS,
   RESOLVED_BY_VALUES,
   SECURITY_BOOLEAN_FIELDS,
   SECURITY_CHECK_RESULTS,
@@ -47,21 +54,112 @@ import {
   validateRecordValues,
 } from "./utils";
 
-const isSecurityProvider = (value: unknown): value is SecurityProvider => {
-  const result = isString(value) && SECURITY_PROVIDERS.includes(value as SecurityProvider);
-  return result;
+const LEDGER_FIELDS: FieldValidation[] = createFieldValidations(
+  LEDGER_STRING_FIELDS,
+  isString,
+).concat(createFieldValidations(LEDGER_BOOLEAN_FIELDS, isBoolean), [
+  { field: "securityProvider", validator: isSecurityProvider },
+  { field: "reason", validator: validateLedgerReason },
+  { field: "securityCheckResult", validator: isSecurityCheckResult },
+  { field: "cves", validator: isStringArray },
+  { field: "keep", validator: isValidKeep },
+  { field: "resolvedBy", validator: isResolvedBy },
+]);
+
+const STRICT_LEDGER_ADDITIONAL_FIELDS: FieldValidation[] = createFieldValidations(
+  ["description", "url"],
+  isString,
+).concat([
+  { field: "source", validator: isSecuritySource },
+  { field: "cveDetails", validator: validateCveDetails },
+  { field: "severity", validator: isSeverityThreshold },
+  { field: "keep", validator: isStrictKeep },
+  { field: "confidence", validator: isSecurityConfidence },
+  { field: "sources", validator: isSecurityProviderArray },
+]);
+
+const STRICT_LEDGER_FIELDS = LEDGER_FIELDS.concat(STRICT_LEDGER_ADDITIONAL_FIELDS);
+
+const STRICT_LEDGER_FIELD_NAMES = ["addedDate", getFieldNames(STRICT_LEDGER_FIELDS)].flat();
+
+const APPENDIX_ITEM_FIELDS: FieldValidation[] = createFieldValidations(
+  APPENDIX_STRING_ARRAY_FIELDS,
+  isStringArray,
+).concat([
+  { field: "addedDate", validator: isString },
+  { field: "ecosystem", validator: isAppendixEcosystem },
+  { field: "native", validator: validateNativeDeclaration },
+  { field: "dependents", validator: isRecord },
+  { field: "ledger", validator: validateLedger },
+]);
+
+const STRICT_APPENDIX_ITEM_VALIDATORS: Partial<Record<string, FieldValidator>> = {
+  dependents: isStringRecord,
+  ledger: validateStrictLedger,
 };
 
-const isSecurityProviders = (value: unknown): value is SecurityProviders => {
+const STRICT_APPENDIX_ITEM_FIELDS = applyFieldValidatorOverrides(
+  APPENDIX_ITEM_FIELDS,
+  STRICT_APPENDIX_ITEM_VALIDATORS,
+);
+
+const STRICT_APPENDIX_ITEM_FIELD_NAMES = getFieldNames(STRICT_APPENDIX_ITEM_FIELDS);
+
+const SECURITY_CONFIG_FIELDS: FieldValidation[] = createFieldValidations(
+  SECURITY_BOOLEAN_FIELDS,
+  isBoolean,
+).concat([
+  { field: "provider", validator: isSecurityProviders },
+  { field: "securityProviderToken", validator: isString },
+  { field: "severityThreshold", validator: isSeverityThreshold },
+  { field: "excludePackages", validator: isStringArray },
+]);
+
+const SECURITY_CONFIG_FIELD_NAMES = getFieldNames(SECURITY_CONFIG_FIELDS);
+
+const PASTORALIST_CONFIG_FIELDS: FieldValidation[] = createFieldValidations(
+  APPENDIX_COLLECTION_FIELDS,
+  validateAppendixCollection,
+).concat([
+  { field: "$schema", validator: isString },
+  { field: "appendix", validator: validateAppendix },
+  { field: "appendixSource", validator: isString },
+  { field: "depPaths", validator: validateDepPaths },
+  { field: "overrideSource", validator: isString },
+  { field: "bestCase", validator: validateBestCaseConfig },
+  { field: "checkSecurity", validator: isBoolean },
+  { field: "security", validator: validateSecurityConfig },
+]);
+
+const STRICT_PASTORALIST_VALIDATORS: Partial<Record<string, FieldValidator>> = {
+  appendix: validateStrictAppendix,
+  overridePaths: validateStrictAppendixCollection,
+  resolutionPaths: validateStrictAppendixCollection,
+  security: validateStrictSecurityConfig,
+};
+
+const STRICT_PASTORALIST_CONFIG_FIELDS = applyFieldValidatorOverrides(
+  PASTORALIST_CONFIG_FIELDS,
+  STRICT_PASTORALIST_VALIDATORS,
+).concat([{ field: "compactAppendix", validator: isBoolean }]);
+
+const STRICT_PASTORALIST_CONFIG_FIELD_NAMES = getFieldNames(STRICT_PASTORALIST_CONFIG_FIELDS);
+
+function isSecurityProvider(value: unknown): value is SecurityProvider {
+  const result = isString(value) && SECURITY_PROVIDERS.includes(value as SecurityProvider);
+  return result;
+}
+
+function isSecurityProviders(value: unknown): value is SecurityProviders {
   if (isSecurityProvider(value)) return true;
   const result = isArray(value) && value.every(isSecurityProvider);
   return result;
-};
+}
 
-const isSeverityThreshold = (value: unknown): value is SeverityThreshold => {
+function isSeverityThreshold(value: unknown): value is SeverityThreshold {
   const result = isString(value) && SEVERITY_THRESHOLDS.includes(value as SeverityThreshold);
   return result;
-};
+}
 
 const isValidKeepObject = (v: unknown): boolean => {
   const isObj = isObject(v);
@@ -70,9 +168,10 @@ const isValidKeepObject = (v: unknown): boolean => {
   return result;
 };
 
-const isValidKeep = (v: unknown): boolean => isBoolean(v) || isValidKeepObject(v);
-
-const KEEP_CONSTRAINT_FIELDS = ["reason", "until", "untilVersion", "reviewBy"] as const;
+function isValidKeep(v: unknown): boolean {
+  const result = isBoolean(v) || isValidKeepObject(v);
+  return result;
+}
 
 const isStrictKeepObject = (value: unknown): boolean => {
   if (!isObject(value)) return false;
@@ -83,36 +182,39 @@ const isStrictKeepObject = (value: unknown): boolean => {
   return result;
 };
 
-const isStrictKeep = (value: unknown): boolean => isBoolean(value) || isStrictKeepObject(value);
+function isStrictKeep(value: unknown): boolean {
+  const result = isBoolean(value) || isStrictKeepObject(value);
+  return result;
+}
 
-const isSecurityCheckResult = (v: unknown): v is SecurityCheckResult => {
+function isSecurityCheckResult(v: unknown): v is SecurityCheckResult {
   const result = isString(v) && SECURITY_CHECK_RESULTS.includes(v as SecurityCheckResult);
   return result;
-};
+}
 
-const isResolvedBy = (v: unknown): v is ResolvedBy => {
+function isResolvedBy(v: unknown): v is ResolvedBy {
   const result = isString(v) && RESOLVED_BY_VALUES.includes(v as ResolvedBy);
   return result;
-};
+}
 
-const isSecuritySource = (value: unknown): boolean => {
+function isSecuritySource(value: unknown): boolean {
   const isSecurity = value === "security";
   const isManual = value === "manual";
   const isSource = isSecurity || isManual;
   return isSource;
-};
+}
 
-const isSecurityConfidence = (value: unknown): boolean => {
+function isSecurityConfidence(value: unknown): boolean {
   const isConfirmed = value === "confirmed";
   const isPossible = value === "possible";
   const isConfidence = isConfirmed || isPossible;
   return isConfidence;
-};
+}
 
-const isSecurityProviderArray = (value: unknown): boolean => {
+function isSecurityProviderArray(value: unknown): boolean {
   const result: boolean = isArray(value) && value.every(isSecurityProvider);
   return result;
-};
+}
 
 const isDepPathAlias = (value: unknown): value is DepPathAlias => {
   const result = isString(value) && DEP_PATH_ALIASES.includes(value as DepPathAlias);
@@ -124,15 +226,6 @@ const hasValidAddedDate = (value: Record<string, unknown>): boolean => {
   const result: boolean = isString(value.addedDate);
   return result;
 };
-
-const PROJECT_REASON_FIELDS = [
-  "type",
-  "summary",
-  "pin",
-  "patch",
-  "constraints",
-  "references",
-] as const;
 
 const validateProjectReason = (value: Record<string, unknown>): boolean => {
   if (!hasOnlyFields(value, PROJECT_REASON_FIELDS)) return false;
@@ -186,7 +279,7 @@ const validateBestCaseReason = (value: Record<string, unknown>): boolean => {
   return bestCaseReason;
 };
 
-const validateLedgerReason = (value: unknown): boolean => {
+function validateLedgerReason(value: unknown): boolean {
   if (isNonEmptyString(value)) return true;
   if (!isObject(value)) return false;
   if (value.type === "project") {
@@ -198,9 +291,7 @@ const validateLedgerReason = (value: unknown): boolean => {
     return result;
   }
   return false;
-};
-
-const CVE_DETAIL_FIELDS = ["cve", "severity", "patchedVersion"] as const;
+}
 
 const validateCveDetail = (value: unknown): boolean => {
   if (!isObject(value)) return false;
@@ -214,91 +305,60 @@ const validateCveDetail = (value: unknown): boolean => {
   return cveDetail;
 };
 
-const validateCveDetails = (value: unknown): boolean => {
+function validateCveDetails(value: unknown): boolean {
   const cveDetails: boolean = isArray(value) && value.every(validateCveDetail);
   return cveDetails;
-};
+}
 
-const LEDGER_FIELDS: FieldValidation[] = createFieldValidations(
-  LEDGER_STRING_FIELDS,
-  isString,
-).concat(createFieldValidations(LEDGER_BOOLEAN_FIELDS, isBoolean), [
-  { field: "securityProvider", validator: isSecurityProvider },
-  { field: "reason", validator: validateLedgerReason },
-  { field: "securityCheckResult", validator: isSecurityCheckResult },
-  { field: "cves", validator: isStringArray },
-  { field: "keep", validator: isValidKeep },
-  { field: "resolvedBy", validator: isResolvedBy },
-]);
-
-const STRICT_LEDGER_ADDITIONAL_FIELDS: FieldValidation[] = createFieldValidations(
-  ["description", "url"],
-  isString,
-).concat([
-  { field: "source", validator: isSecuritySource },
-  { field: "cveDetails", validator: validateCveDetails },
-  { field: "severity", validator: isSeverityThreshold },
-  { field: "keep", validator: isStrictKeep },
-  { field: "confidence", validator: isSecurityConfidence },
-  { field: "sources", validator: isSecurityProviderArray },
-]);
-
-const STRICT_LEDGER_FIELDS = LEDGER_FIELDS.concat(STRICT_LEDGER_ADDITIONAL_FIELDS);
-
-const STRICT_LEDGER_FIELD_NAMES = ["addedDate", getFieldNames(STRICT_LEDGER_FIELDS)].flat();
-
-const validateLedger = (value: unknown): boolean => {
+function validateLedger(value: unknown): boolean {
   if (!isObject(value)) return false;
   if (!hasValidAddedDate(value)) return false;
 
   const ledger: boolean = areFieldsValid(value, LEDGER_FIELDS);
   return ledger;
-};
+}
 
-const validateStrictLedger = (value: unknown): boolean => {
+function validateStrictLedger(value: unknown): boolean {
   if (!isObject(value)) return false;
   if (!hasOnlyFields(value, STRICT_LEDGER_FIELD_NAMES)) return false;
   if (!hasValidAddedDate(value)) return false;
   const strictLedger: boolean = areFieldsValid(value, STRICT_LEDGER_FIELDS);
   return strictLedger;
-};
+}
 
-const isAppendixEcosystem = (value: unknown): boolean => {
-  const valid = value === "npm" || value === "PyPI";
+function isAppendixEcosystem(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const valid = APPENDIX_ECOSYSTEMS.has(value);
   return valid;
-};
+}
 
-const APPENDIX_ITEM_FIELDS: FieldValidation[] = createFieldValidations(
-  APPENDIX_STRING_ARRAY_FIELDS,
-  isStringArray,
-).concat([
-  { field: "addedDate", validator: isString },
-  { field: "ecosystem", validator: isAppendixEcosystem },
-  { field: "dependents", validator: isRecord },
-  { field: "ledger", validator: validateLedger },
-]);
+function validateNativeDeclaration(value: unknown): boolean {
+  if (!isObject(value)) return false;
+  const fields = NATIVE_DECLARATION_FIELDS.concat("inputs", "root");
+  if (!hasOnlyFields(value, fields)) return false;
+  const strings = NATIVE_DECLARATION_FIELDS.every((field) => typeof value[field] === "string");
+  const manager = NATIVE_DECLARATION_MANAGERS.has(String(value.manager));
+  const kind = NATIVE_DECLARATION_KINDS.has(String(value.kind));
+  const ecosystem = value.ecosystem === "PyPI" || value.ecosystem === "Conda";
+  const ownershipFields: FieldValidation[] = [
+    { field: "inputs", validator: isStringArray },
+    { field: "root", validator: isString },
+  ];
+  const identity = strings && manager && kind;
+  const provenance = areFieldsValid(value, ownershipFields);
+  const valid = identity && ecosystem && provenance;
+  return valid;
+}
 
 const validateAppendixItem = (value: unknown): boolean => {
   const appendixItem: boolean = isObject(value) && areFieldsValid(value, APPENDIX_ITEM_FIELDS);
   return appendixItem;
 };
 
-const validateAppendix = (value: unknown): boolean => {
+function validateAppendix(value: unknown): boolean {
   const appendix: boolean = validateRecordValues(value, validateAppendixItem);
   return appendix;
-};
-
-const STRICT_APPENDIX_ITEM_VALIDATORS: Partial<Record<string, FieldValidator>> = {
-  dependents: isStringRecord,
-  ledger: validateStrictLedger,
-};
-
-const STRICT_APPENDIX_ITEM_FIELDS = applyFieldValidatorOverrides(
-  APPENDIX_ITEM_FIELDS,
-  STRICT_APPENDIX_ITEM_VALIDATORS,
-);
-
-const STRICT_APPENDIX_ITEM_FIELD_NAMES = getFieldNames(STRICT_APPENDIX_ITEM_FIELDS);
+}
 
 const validateStrictAppendixItem = (value: unknown): boolean => {
   if (!isObject(value)) return false;
@@ -307,34 +367,22 @@ const validateStrictAppendixItem = (value: unknown): boolean => {
   return strictAppendixItem;
 };
 
-const validateStrictAppendix = (value: unknown): boolean => {
+function validateStrictAppendix(value: unknown): boolean {
   const strictAppendix: boolean = validateRecordValues(value, validateStrictAppendixItem);
   return strictAppendix;
-};
+}
 
-const SECURITY_CONFIG_FIELDS: FieldValidation[] = createFieldValidations(
-  SECURITY_BOOLEAN_FIELDS,
-  isBoolean,
-).concat([
-  { field: "provider", validator: isSecurityProviders },
-  { field: "securityProviderToken", validator: isString },
-  { field: "severityThreshold", validator: isSeverityThreshold },
-  { field: "excludePackages", validator: isStringArray },
-]);
-
-const validateSecurityConfig = (value: unknown): boolean => {
+function validateSecurityConfig(value: unknown): boolean {
   const securityConfig: boolean = isObject(value) && areFieldsValid(value, SECURITY_CONFIG_FIELDS);
   return securityConfig;
-};
+}
 
-const SECURITY_CONFIG_FIELD_NAMES = getFieldNames(SECURITY_CONFIG_FIELDS);
-
-const validateStrictSecurityConfig = (value: unknown): boolean => {
+function validateStrictSecurityConfig(value: unknown): boolean {
   if (!isObject(value)) return false;
   if (!hasOnlyFields(value, SECURITY_CONFIG_FIELD_NAMES)) return false;
   const strictSecurityConfig: boolean = areFieldsValid(value, SECURITY_CONFIG_FIELDS);
   return strictSecurityConfig;
-};
+}
 
 const isBestCaseObjective = (value: unknown): value is BestCaseObjective => {
   const result = isString(value) && BEST_CASE_OBJECTIVES.includes(value as BestCaseObjective);
@@ -376,7 +424,7 @@ const validateBestCaseSearch = (value: unknown): boolean => {
   return bestCaseSearch;
 };
 
-const validateBestCaseConfig = (value: unknown): boolean => {
+function validateBestCaseConfig(value: unknown): boolean {
   if (!isObject(value)) return false;
   const allowedFields = [
     "enabled",
@@ -395,51 +443,23 @@ const validateBestCaseConfig = (value: unknown): boolean => {
   ];
   const bestCaseConfig: boolean = areFieldsValid(value, fields);
   return bestCaseConfig;
-};
+}
 
-const validateDepPaths = (value: unknown): boolean => {
+function validateDepPaths(value: unknown): boolean {
   if (isDepPathAlias(value)) return true;
   const depPaths: boolean = isStringArray(value);
   return depPaths;
-};
+}
 
-const validateAppendixCollection = (value: unknown): boolean => {
+function validateAppendixCollection(value: unknown): boolean {
   const appendixCollection: boolean = validateRecordValues(value, validateAppendix);
   return appendixCollection;
-};
+}
 
-const validateStrictAppendixCollection = (value: unknown): boolean => {
+function validateStrictAppendixCollection(value: unknown): boolean {
   const strictAppendixCollection: boolean = validateRecordValues(value, validateStrictAppendix);
   return strictAppendixCollection;
-};
-
-const PASTORALIST_CONFIG_FIELDS: FieldValidation[] = createFieldValidations(
-  APPENDIX_COLLECTION_FIELDS,
-  validateAppendixCollection,
-).concat([
-  { field: "$schema", validator: isString },
-  { field: "appendix", validator: validateAppendix },
-  { field: "appendixSource", validator: isString },
-  { field: "depPaths", validator: validateDepPaths },
-  { field: "overrideSource", validator: isString },
-  { field: "bestCase", validator: validateBestCaseConfig },
-  { field: "checkSecurity", validator: isBoolean },
-  { field: "security", validator: validateSecurityConfig },
-]);
-
-const STRICT_PASTORALIST_VALIDATORS: Partial<Record<string, FieldValidator>> = {
-  appendix: validateStrictAppendix,
-  overridePaths: validateStrictAppendixCollection,
-  resolutionPaths: validateStrictAppendixCollection,
-  security: validateStrictSecurityConfig,
-};
-
-const STRICT_PASTORALIST_CONFIG_FIELDS = applyFieldValidatorOverrides(
-  PASTORALIST_CONFIG_FIELDS,
-  STRICT_PASTORALIST_VALIDATORS,
-).concat([{ field: "compactAppendix", validator: isBoolean }]);
-
-const STRICT_PASTORALIST_CONFIG_FIELD_NAMES = getFieldNames(STRICT_PASTORALIST_CONFIG_FIELDS);
+}
 
 const validateStrictPastoralistConfig = (value: Record<string, unknown>): boolean => {
   if (!hasOnlyFields(value, STRICT_PASTORALIST_CONFIG_FIELD_NAMES)) return false;

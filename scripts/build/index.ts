@@ -84,6 +84,8 @@ const bundleBinaryRuntime = (): void => {
     "node",
     "--format",
     "esm",
+    "--external",
+    "yaml",
     "--banner",
     BIN_BUNDLE_BANNER,
   ];
@@ -99,6 +101,8 @@ const compileBinary = (): void => {
   runBuildCommand("scriptc", [
     "build",
     BIN_BUNDLE_FILE,
+    "--npm-static",
+    "yaml",
     "--out",
     BIN_OUTPUT_FILE,
     "--no-keep-llvm",

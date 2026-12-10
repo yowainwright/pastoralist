@@ -710,9 +710,15 @@ const largeConfigOptions = {
   overrides: rcHintOverrides,
   isTesting: false,
 };
-test("updatePackageJSON - should show RC file suggestion for large config", () => {
+test("updatePackageJSON - should show RC file suggestion for large config", (t) => {
   validateRootPackageJsonIntegrity();
   mkdirSync(testDir, { recursive: true });
+  const previousCache = process.env.PASTORALIST_CACHE_DIR;
+  process.env.PASTORALIST_CACHE_DIR = join(testDir, ".cache");
+  t.after(() => {
+    if (previousCache === undefined) delete process.env.PASTORALIST_CACHE_DIR;
+    else process.env.PASTORALIST_CACHE_DIR = previousCache;
+  });
 
   clearHintCache();
   writeFileSync(testPkgPath, JSON.stringify(rcHintConfig, null, 2));

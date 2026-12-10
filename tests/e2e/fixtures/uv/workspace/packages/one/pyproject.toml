@@ -1,0 +1,5 @@
+[project]
+name = "workspace-one"
+version = "1.0.0"
+requires-python = ">=3.11"
+dependencies = ["requests==2.32.3"]

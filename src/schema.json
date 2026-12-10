@@ -292,7 +292,25 @@
       "additionalProperties": false,
       "properties": {
         "ecosystem": {
-          "enum": ["npm", "PyPI"]
+          "enum": ["npm", "PyPI", "Conda"]
+        },
+        "native": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["manager", "name", "value", "kind", "source", "scope", "ecosystem"],
+          "properties": {
+            "manager": {
+              "enum": ["uv", "pdm", "pip", "conda", "pixi", "poetry", "pipenv", "hatch"]
+            },
+            "name": { "type": "string" },
+            "value": { "type": "string" },
+            "kind": { "enum": ["override", "constraint", "pin", "source"] },
+            "source": { "type": "string" },
+            "root": { "type": "string" },
+            "inputs": { "$ref": "#/$defs/stringArray" },
+            "scope": { "type": "string" },
+            "ecosystem": { "enum": ["PyPI", "Conda"] }
+          }
         },
         "addedDate": {
           "type": "string"

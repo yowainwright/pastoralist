@@ -8,6 +8,7 @@ export type PdmPackage = {
   conditional: boolean;
   url: unknown;
   dependencies: string[];
+  auditDependencies?: string[];
 };
 
 export type PdmTrackingInput = {

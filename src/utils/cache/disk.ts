@@ -7,6 +7,7 @@ import {
   CACHE_DIR_MODE,
   CACHE_FILE_MODE,
   CACHE_TEMP_DIR_PREFIX,
+  CACHE_TEMP_MAX_AGE_MS,
   DISK_CACHE_SCHEMA_VERSION,
   LOCKFILE_NAMES,
 } from "./constants";
@@ -223,8 +224,8 @@ export class DiskCache<V> {
   }
 
   private loadStoredEntries(): Record<string, DiskCacheEntry<V>> {
-    const entries = fs
-      .readdirSync(this.entriesDir)
+    const files = fs.readdirSync(this.entriesDir).filter((file) => file.endsWith(".json"));
+    const entries = files
       .map((file) => this.readEntry(join(this.entriesDir, file)))
       .filter((entry): entry is StoredCacheEntry<V> => entry !== undefined);
     const pairs = entries.map(({ key, v, t }) => {
@@ -331,9 +332,20 @@ export class DiskCache<V> {
 
   clear(): void {
     if (!this.enabled) return;
-    fs.readdirSync(this.entriesDir).forEach((file) => fs.unlinkSync(join(this.entriesDir, file)));
-    if (fs.existsSync(this.filePath)) fs.unlinkSync(this.filePath);
+    const files = fs.readdirSync(this.entriesDir).filter((file) => this.isClearableFile(file));
+    files.forEach((file) => fs.rmSync(join(this.entriesDir, file), { force: true }));
+    fs.rmSync(this.filePath, { force: true });
     this.data = new Map();
+  }
+
+  private isClearableFile(file: string): boolean {
+    if (file.endsWith(".json")) return true;
+    if (!file.includes(".json.tmp-")) return false;
+    const path = join(this.entriesDir, file);
+    const modified = fs.statSync(path, { throwIfNoEntry: false })?.mtimeMs;
+    if (modified === undefined) return false;
+    const stale = Date.now() - modified >= CACHE_TEMP_MAX_AGE_MS;
+    return stale;
   }
 
   prune(): number {

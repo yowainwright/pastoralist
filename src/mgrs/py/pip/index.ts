@@ -30,7 +30,7 @@ const requirementDeclaration = (entry: {
   const requirement = stripRequirementHashes(entry.requirement);
   const [name, specifier] = pythonRequirement(requirement);
   const direct = /^(?:\[[^\]]+\])?\s*@/.test(specifier);
-  const exact = /^(?:\[[^\]]+\])?\s*={2,3}\s*[^,;*\s]+\s*(?:;|$)/.test(specifier);
+  const exact = isExactPin(specifier);
   const kind = requirementKind(entry.constraint, direct);
   const tracked = entry.constraint || direct || exact;
   const empty: PythonDeclaration[] = [];
@@ -41,6 +41,12 @@ const requirementDeclaration = (entry: {
   const declaration: PythonDeclaration = { name, value, kind, source, scope, ecosystem: "PyPI" };
   const declarations = [declaration];
   return declarations;
+};
+
+const isExactPin = (specifier: string): boolean => {
+  const normalized = specifier.replace(/^((?:\[[^\]]+\])?\s*)\(([^()]*)\)(?=\s*(?:;|$))/, "$1$2");
+  const exact = /^(?:\[[^\]]+\])?\s*={2,3}\s*[^,;*\s]+\s*(?:;|$)/.test(normalized);
+  return exact;
 };
 
 const requirementKind = (constraint: boolean, direct: boolean): PythonDeclaration["kind"] => {

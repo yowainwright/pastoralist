@@ -27,11 +27,13 @@ import {
   PACKAGE_NAME_PATTERN,
   REQUIRED_BY_DEPENDENT_LIMIT,
   LEDGER_CHANGE_FIELDS,
+  NESTED_OVERRIDE_LABEL,
   REQUIRED_BY_LABEL,
   SECURITY_CONFIDENCE_CONFIRMED,
   SECURITY_CONFIDENCE_CONFIRMATION_THRESHOLD,
   SECURITY_CONFIDENCE_POSSIBLE,
   SECURITY_LEDGER_SOURCE,
+  SELF_OVERRIDE_KEY,
   TRANSITIVE_DEPENDENCY_LABEL,
   UNRESOLVED_OVERRIDE_KEY_LABEL,
   UNUSED_OVERRIDE_LABEL,
@@ -691,16 +693,87 @@ const carryPreviousItem = (
   return carried;
 };
 
-export const carryExistingLedgers = (fresh: Appendix, existing: Appendix): Appendix => {
+export const carryExistingLedgers = (
+  fresh: Appendix,
+  existing: Appendix,
+  overrides: OverridesType = {},
+): Appendix => {
+  const migrated = migrateSelfOverrideLedgers(fresh, existing, overrides);
   const carriedEntries: Array<[string, AppendixItem]> = Object.entries(fresh).map(([key, item]) => [
     key,
-    carryPreviousItem(item, existing[key]),
+    carryPreviousItem(item, migrated[key]),
   ]);
-  const keptEntries = Object.entries(existing).filter(
-    ([key, item]) => !fresh[key] && isKeptEntry(item),
-  );
+  const keptEntries = Object.entries(migrated).filter(([key, item]) => {
+    const shouldKeep = key.startsWith(".@") || isKeptEntry(item);
+    const isMissing = !Object.hasOwn(fresh, key);
+    const isRetained = isMissing && shouldKeep;
+    return isRetained;
+  });
   const carried = Object.fromEntries(carriedEntries.concat(keptEntries));
   return carried;
+};
+
+const migrateSelfOverrideLedgers = (
+  fresh: Appendix,
+  existing: Appendix,
+  overrides: OverridesType,
+): Appendix => {
+  const parents = getSelfOverrideParents(overrides, existing);
+  if (parents.size === 0) return existing;
+  const entries = Object.entries(existing).map((entry) => {
+    const parent = parents.get(entry[0]);
+    const migrated = migrateSelfOverrideEntry(entry, parent, fresh);
+    return migrated;
+  });
+  const migrated = Object.fromEntries(entries);
+  return migrated;
+};
+
+const getSelfOverrideParents = (
+  overrides: OverridesType,
+  existing: Appendix,
+): Map<string, string | undefined> => {
+  const parents = new Map<string, string | undefined>();
+  Object.entries(overrides).forEach(([name, value]) => {
+    if (!isNestedOverride(value)) return;
+    const version = value[SELF_OVERRIDE_KEY];
+    if (version === undefined) return;
+    const key = packageAtVersion(SELF_OVERRIDE_KEY)(version);
+    const targetKey = packageAtVersion(name)(version);
+    const isAmbiguous = parents.has(key) || Object.hasOwn(existing, targetKey);
+    const parent = isAmbiguous ? undefined : name;
+    parents.set(key, parent);
+  });
+  return parents;
+};
+
+const migrateSelfOverrideEntry = (
+  entry: [string, AppendixItem],
+  parent: string | undefined,
+  fresh: Appendix,
+): [string, AppendixItem] => {
+  if (parent === undefined) return entry;
+  const [key, item] = entry;
+  const targetKey = `${parent}${key.slice(1)}`;
+  const hasTarget = Object.hasOwn(fresh, targetKey);
+  const canMigrate = hasTarget && matchesLegacySelfOverrideParent(parent, item);
+  if (!canMigrate) return entry;
+  const { dependents } = fresh[targetKey];
+  const migrated = Object.assign({}, item, { dependents });
+  const renamed: [string, AppendixItem] = [targetKey, migrated];
+  return renamed;
+};
+
+const matchesLegacySelfOverrideParent = (override: string, item: AppendixItem): boolean => {
+  const name = parseOverridePackageName(override);
+  const descriptions = Object.values(item.dependents ?? {});
+  const matches = descriptions.every((description) => {
+    const hasParent = description.startsWith(`${name}@`) || description.startsWith(`${name} `);
+    const isNested = description.endsWith(NESTED_OVERRIDE_LABEL);
+    const matchesDescription = hasParent && isNested;
+    return matchesDescription;
+  });
+  return matches;
 };
 
 const isUnusedDependent = (info: string): boolean => info.includes(UNUSED_OVERRIDE_LABEL);

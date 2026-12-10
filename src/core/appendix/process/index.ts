@@ -23,7 +23,7 @@ import type {
   ProcessedPackageAppendix,
   PackageAppendixArgs,
 } from "./types";
-import { NESTED_OVERRIDE_LABEL } from "./constants";
+import { NESTED_OVERRIDE_LABEL, SELF_OVERRIDE_KEY } from "./constants";
 import { UNKNOWN_DEPENDENCY_LABEL } from "../constants";
 import {
   mergeOverrideReasons,
@@ -179,14 +179,29 @@ const shouldIncludeNestedParent = (options: ProcessOverrideOptions): boolean => 
   return shouldIncludeParent;
 };
 
+const processNestedEntry = (
+  options: ProcessOverrideOptions,
+  appendix: Appendix,
+  entry: [string, string],
+): Appendix => {
+  const [nestedPkg, overrideVersion] = entry;
+  if (nestedPkg === SELF_OVERRIDE_KEY) {
+    const result = processSimpleOverride(Object.assign({}, options, { appendix, overrideVersion }));
+    return result;
+  }
+  const result2 = processNestedOverrideEntry(
+    createNestedOverrideEntryOptions(options, appendix, entry),
+  );
+  return result2;
+};
+
 const processNestedOverride = (options: ProcessOverrideOptions): Appendix => {
   const { appendix } = options;
   const shouldIncludeParent = shouldIncludeNestedParent(options);
   if (!shouldIncludeParent) return appendix;
 
   const result = getNestedOverrideEntries(options).reduce(
-    (updated, entry) =>
-      processNestedOverrideEntry(createNestedOverrideEntryOptions(options, updated, entry)),
+    (updated, entry) => processNestedEntry(options, updated, entry),
     appendix,
   );
   return result;

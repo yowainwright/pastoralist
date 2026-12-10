@@ -1,5 +1,6 @@
 import type { PastoralistJSON, SecurityPackage } from "../types";
 import type { PythonDeclaration, PythonManager } from "./py/types";
+import type { JavaDeclaration, JavaManager } from "./java/types";
 import type {
   DependencyManifest,
   DependencyDiagnosticReporter,
@@ -7,11 +8,20 @@ import type {
   DependencyTracking,
 } from "../core/dep-tracker";
 
+export type NativeManager = PythonManager | JavaManager;
+export type NativeEcosystem = "PyPI" | "Conda" | "Maven";
+export type EcosystemDeclaration = PythonDeclaration | JavaDeclaration;
+export type NativeDeclaration = EcosystemDeclaration & {
+  manager: NativeManager;
+  root?: string;
+  inputs?: string[];
+};
+
 export type NativeProject = {
-  manager: PythonManager;
+  manager: NativeManager;
   tracking: DependencyTracking;
   packageCount: number;
-  declarations?: PythonDeclaration[];
+  declarations?: EcosystemDeclaration[];
   manifests?: DependencyManifest[];
   root?: string;
   sources?: string[];

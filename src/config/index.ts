@@ -26,7 +26,7 @@ import {
   loadPythonProject,
 } from "../mgrs/py";
 import { isCondaPinFile, isPythonInput, pythonWorkspacePath } from "../mgrs/py/utils";
-import { isJavaInput, javaInputRoot, loadJavaProject, resolveJavaInput } from "../mgrs/java";
+import { isJavaInput, javaInputRoot, loadJavaProject } from "../mgrs/java";
 import type { NativeProject } from "../mgrs/types";
 
 const configCache = new Map<string, LoadedConfig>();
@@ -496,30 +496,29 @@ const resolveCliManifestPath = (options: Options): string => {
     throw new Error(
       "Multiple ecosystems detected; select --path pyproject.toml or --path package.json",
     );
-  const java = resolveImplicitJavaInput(root, hasJavaScriptManifest);
-  assertSingleNativeEcosystem(java, python);
-  const path = python ?? java ?? resolvePathFromRoot("package.json", options.root);
+  const path = python ?? resolvePathFromRoot("package.json", options.root);
   return path;
 };
 
-const resolveImplicitJavaInput = (
-  root: string,
-  hasJavaScriptManifest: boolean,
-): string | undefined => {
-  if (hasJavaScriptManifest) return undefined;
-  const java = resolveJavaInput(root);
-  return java;
-};
-
-const assertSingleNativeEcosystem = (
-  java: string | undefined,
-  python: string | undefined,
-): void => {
-  const isMixed = Boolean(java) && Boolean(python);
-  if (!isMixed) return;
-  throw new Error(
-    `Multiple ecosystems detected; select --path ${basename(java!)} or --path ${basename(python!)}`,
-  );
+const loadProjectInput = async (path: string, deps: CliConfigDeps, root: string) => {
+  const absolute = resolve(path);
+  if (isJavaInput(absolute)) {
+    const project = loadJavaInput(absolute, root);
+    return project;
+  }
+  if (isPythonInput(absolute)) {
+    const placeholder = { name: "root", version: "" };
+    const external = await loadMergedConfig(root, placeholder, deps);
+    const project = loadPythonProject(resolve(path), external.config?.overrideSource, root);
+    const appendixEcosystem = "PyPI" as const;
+    const nativeInput = Object.assign({}, project, { appendixEcosystem });
+    return nativeInput;
+  }
+  const config = loadPackageConfig(path, deps);
+  const isMixed = existsSync(resolve(dirname(path), "pyproject.toml"));
+  const appendixEcosystem: AppendixItem["ecosystem"] = isMixed ? "npm" : undefined;
+  const project = { config, nativeProject: undefined, appendixEcosystem };
+  return project;
 };
 
 const loadJavaInput = (path: string, root: string) => {
@@ -527,35 +526,6 @@ const loadJavaInput = (path: string, root: string) => {
   const appendixEcosystem = "Maven" as const;
   const nativeInput = Object.assign({}, project, { appendixEcosystem });
   return nativeInput;
-};
-
-const loadPythonInput = async (path: string, deps: CliConfigDeps, root: string) => {
-  const placeholder = { name: "root", version: "" };
-  const external = await loadMergedConfig(root, placeholder, deps);
-  const project = loadPythonProject(resolve(path), external.config?.overrideSource, root);
-  const appendixEcosystem = "PyPI" as const;
-  const nativeInput = Object.assign({}, project, { appendixEcosystem });
-  return nativeInput;
-};
-
-const loadProjectInput = async (path: string, deps: CliConfigDeps, root: string) => {
-  const absolute = resolve(path);
-  const java = isJavaInput(absolute);
-  if (java) {
-    const project = loadJavaInput(absolute, root);
-    return project;
-  }
-  const native = isPythonInput(absolute);
-  if (native) {
-    const nativeInput = await loadPythonInput(path, deps, root);
-    return nativeInput;
-  }
-  const config = loadPackageConfig(path, deps);
-  const directory = dirname(path);
-  const hasPython = existsSync(resolve(directory, "pyproject.toml"));
-  const appendixEcosystem: AppendixItem["ecosystem"] = hasPython ? "npm" : undefined;
-  const project = { config, nativeProject: undefined, appendixEcosystem };
-  return project;
 };
 
 const nativeInputRoot = (path: string): string => {

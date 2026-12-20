@@ -9,7 +9,9 @@ import type {
   StarlarkValue,
 } from "./types";
 
-export type * from "./types";
+export type { StarlarkCall, StarlarkValue } from "./types";
+
+type SplitState = { depth: number; current: StarlarkToken[]; statements: StarlarkStatement[] };
 
 const STARLARK_TOKENS =
   /(#[^\n]*)|(\\\r?\n)|((?:[rR][bB]?|[bB][rR]?)?(?:"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'))|([A-Za-z_]\w*)|(\d[\w.]*)|(\r?\n)|([ \t\f\r]+)|(\*\*=?|\/\/=?|->|[=!<>+\-*/%&|^]=|[()[\]{},:.;=<>+\-*/%&|^~@!])/g;
@@ -20,9 +22,40 @@ const CONSTANTS: Record<string, StarlarkValue> = { True: true, False: false, Non
 const KEYWORDS = new Set(["not", "lambda", "if", "else", "for", "in", "and", "or"]);
 const ESCAPES: Record<string, string> = { n: "\n", t: "\t", r: "\r", "\n": "" };
 
-export const UNKNOWN: StarlarkValue = { kind: "unknown" };
+const UNKNOWN: StarlarkValue = { kind: "unknown" };
 
-export const tokenizeStarlark = (content: string): StarlarkToken[] => {
+const BRACKET_PARSERS: Record<string, (parser: StarlarkParser) => StarlarkValue> = {
+  "[": parseList,
+  "(": parseParenthesized,
+  "{": parseDict,
+};
+
+export const isList = (value: StarlarkValue | undefined): value is StarlarkList => {
+  const list = typeof value === "object" && value?.kind === "list";
+  const matches = Boolean(list);
+  return matches;
+};
+
+export const parseStarlark = (content: string, loader: StarlarkLoader): StarlarkModule => {
+  const statements = splitStatements(tokenizeStarlark(content));
+  const globals: Record<string, StarlarkValue> = {};
+  const topLevel = statements.filter((statement) => statement.indent === 0);
+  const calls = topLevel.flatMap((statement) => evaluateTopLevel(statement, globals, loader));
+  const module = { calls, globals };
+  return module;
+};
+
+export const parseExpression = (parser: StarlarkParser): StarlarkValue => {
+  const { position } = parser;
+  const value = parseSum(parser);
+  if (parser.position === position) throw new Error("Expected a Starlark expression");
+  const terminated = isTerminator(peek(parser));
+  if (terminated) return value;
+  skipExpression(parser);
+  return UNKNOWN;
+};
+
+const tokenizeStarlark = (content: string): StarlarkToken[] => {
   const matches = Array.from(content.matchAll(STARLARK_TOKENS));
   const covered = matches.reduce((offset, match) => {
     const contiguous = match.index === offset;
@@ -33,6 +66,77 @@ export const tokenizeStarlark = (content: string): StarlarkToken[] => {
   if (covered !== content.length) throw new Error("Unsupported Starlark syntax");
   const tokens = matches.flatMap((match) => starlarkToken(match, content));
   return tokens;
+};
+
+const evaluateTopLevel = (
+  statement: StarlarkStatement,
+  globals: Record<string, StarlarkValue>,
+  loader: StarlarkLoader,
+): StarlarkCall[] => {
+  const [first, second] = statement.tokens;
+  const load = first.value === "load" && isOp(second, "(");
+  const macro = first.value === "def" && second?.type === "name";
+  const assignment = first.type === "name" && (isOp(second, "=") || isOp(second, "+="));
+  if (load) bindLoad(statement, globals, loader);
+  else if (macro) globals[second.value] = { kind: "macro" };
+  else if (assignment) assignStatement(statement, globals);
+  else {
+    const calls = statementCall(statement, globals);
+    return calls;
+  }
+  const none: StarlarkCall[] = [];
+  return none;
+};
+
+const assignStatement = (
+  statement: StarlarkStatement,
+  globals: Record<string, StarlarkValue>,
+): void => {
+  const [first, second, ...tokens] = statement.tokens;
+  const parser = { tokens, position: 0, globals };
+  const value = parseExpression(parser);
+  const augmented = isOp(second, "+=");
+  const previous = globals[first.value] ?? UNKNOWN;
+  globals[first.value] = augmented ? combineValues("+", previous, value) : value;
+};
+
+const bindLoad = (
+  statement: StarlarkStatement,
+  globals: Record<string, StarlarkValue>,
+  loader: StarlarkLoader,
+): void => {
+  const { tokens } = statement;
+  const parser = { tokens, position: 0, globals };
+  const call = parsePostfix(parser) as StarlarkCall;
+  const [label, ...symbols] = call.args;
+  if (typeof label !== "string") throw new Error("Unsupported Starlark load label");
+  const exports = loader(label);
+  const named = symbols.filter((symbol): symbol is string => typeof symbol === "string");
+  const aliases = Object.entries(call.kwargs).filter(([, symbol]) => typeof symbol === "string");
+  const bindings = named.map((name) => [name, name]).concat(aliases as Array<[string, string]>);
+  bindings.forEach(([local, name]) => {
+    const symbol: StarlarkValue = { kind: "symbol", label, name };
+    globals[local] = exports[name] ?? symbol;
+  });
+};
+
+const statementCall = (
+  statement: StarlarkStatement,
+  globals: Record<string, StarlarkValue>,
+): StarlarkCall[] => {
+  const [first] = statement.tokens;
+  const none: StarlarkCall[] = [];
+  const candidate = first?.type === "name" && !KEYWORDS.has(first.value);
+  if (!candidate) return none;
+  const { tokens } = statement;
+  const parser = { tokens, position: 0, globals };
+  const value = parseExpression(parser);
+  const complete = parser.position === statement.tokens.length;
+  const call = typeof value === "object" && value?.kind === "call";
+  const found = complete && call;
+  if (!found) return none;
+  const calls = [value as StarlarkCall];
+  return calls;
 };
 
 const starlarkToken = (match: RegExpExecArray, content: string): StarlarkToken[] => {
@@ -78,9 +182,7 @@ const decodeEscape = (_match: string, hex?: string, unicode?: string, other?: st
   return escaped;
 };
 
-type SplitState = { depth: number; current: StarlarkToken[]; statements: StarlarkStatement[] };
-
-export const splitStatements = (tokens: StarlarkToken[]): StarlarkStatement[] => {
+const splitStatements = (tokens: StarlarkToken[]): StarlarkStatement[] => {
   const current: StarlarkToken[] = [];
   const statements: StarlarkStatement[] = [];
   const initial: SplitState = { depth: 0, current, statements };
@@ -113,57 +215,6 @@ const closeStatement = (statements: StarlarkStatement[], tokens: StarlarkToken[]
   const statement = { indent, tokens };
   const result = statements.concat(statement);
   return result;
-};
-
-const bracketDelta = (token: StarlarkToken): number => {
-  if (token.type !== "op") return 0;
-  if (OPENING.has(token.value)) return 1;
-  const delta = CLOSING.has(token.value) ? -1 : 0;
-  return delta;
-};
-
-export const isOp = (token: StarlarkToken | undefined, value: string): boolean => {
-  const matches = token?.type === "op" && token.value === value;
-  return matches;
-};
-
-const peek = (parser: StarlarkParser, offset = 0): StarlarkToken | undefined => {
-  const token = parser.tokens[parser.position + offset];
-  return token;
-};
-
-const advance = (parser: StarlarkParser): StarlarkToken | undefined => {
-  const token = parser.tokens[parser.position];
-  parser.position += 1;
-  return token;
-};
-
-const isTerminator = (token: StarlarkToken | undefined): boolean => {
-  if (!token) return true;
-  const terminator = token.type === "op" && TERMINATORS.has(token.value);
-  return terminator;
-};
-
-export const parseExpression = (parser: StarlarkParser): StarlarkValue => {
-  const value = parseSum(parser);
-  const terminated = isTerminator(peek(parser));
-  if (terminated) return value;
-  skipExpression(parser);
-  return UNKNOWN;
-};
-
-const skipExpression = (parser: StarlarkParser): void => {
-  const state = { depth: 0 };
-  const stop = () => {
-    const token = peek(parser);
-    const outer = state.depth === 0 && isTerminator(token);
-    const finished = outer || !token;
-    return finished;
-  };
-  while (!stop()) {
-    const token = advance(parser)!;
-    state.depth += bracketDelta(token);
-  }
 };
 
 const parseSum = (parser: StarlarkParser): StarlarkValue => {
@@ -215,12 +266,6 @@ const formatString = (template: string, argument: StarlarkValue): StarlarkValue 
   return formatted;
 };
 
-export const isList = (value: StarlarkValue | undefined): value is StarlarkList => {
-  const list = typeof value === "object" && value?.kind === "list";
-  const matches = Boolean(list);
-  return matches;
-};
-
 const parsePostfix = (parser: StarlarkParser): StarlarkValue => {
   const token = peek(parser);
   const reference = token?.type === "name" && !KEYWORDS.has(token.value);
@@ -264,6 +309,8 @@ const readAttributePath = (parser: StarlarkParser): string[] => {
 const parseCall = (parser: StarlarkParser, base: string, path: string[]): StarlarkCall => {
   const { args, kwargs } = parseArguments(parser);
   const target = parser.globals[base];
+  const macro = typeof target === "object" && target?.kind === "macro";
+  if (macro) throw new Error(`Unsupported local Starlark macro: ${base}`);
   const call: StarlarkCall = { kind: "call", base, target, path, args, kwargs };
   return call;
 };
@@ -272,8 +319,7 @@ const parseArguments = (parser: StarlarkParser) => {
   advance(parser);
   const args: StarlarkValue[] = [];
   const kwargs: Record<string, StarlarkValue> = {};
-  const done = () => isOp(peek(parser), ")") || !peek(parser);
-  while (!done()) {
+  while (!isOp(peek(parser), ")")) {
     readArgument(parser, args, kwargs);
     if (isOp(peek(parser), ",")) advance(parser);
   }
@@ -337,26 +383,13 @@ const parseNumber = (parser: StarlarkParser): StarlarkValue => {
   return value;
 };
 
-const parseSequence = (parser: StarlarkParser, close: string): StarlarkValue[] => {
-  advance(parser);
-  const items: StarlarkValue[] = [];
-  const done = () => isOp(peek(parser), close) || !peek(parser);
-  while (!done()) {
-    items[items.length] = parseExpression(parser);
-    const separated = isOp(peek(parser), ",") || isOp(peek(parser), ":");
-    if (separated) advance(parser);
-  }
-  advance(parser);
-  return items;
-};
-
-const parseList = (parser: StarlarkParser): StarlarkValue => {
+function parseList(parser: StarlarkParser): StarlarkValue {
   const items = parseSequence(parser, "]");
   const list: StarlarkValue = { kind: "list", items };
   return list;
-};
+}
 
-const parseParenthesized = (parser: StarlarkParser): StarlarkValue => {
+function parseParenthesized(parser: StarlarkParser): StarlarkValue {
   const items = parseSequence(parser, ")");
   const beforeClose = parser.tokens[parser.position - 2];
   const trailingComma = isOp(beforeClose, ",");
@@ -369,9 +402,9 @@ const parseParenthesized = (parser: StarlarkParser): StarlarkValue => {
   }
   const [value] = items;
   return value;
-};
+}
 
-const parseDict = (parser: StarlarkParser): StarlarkValue => {
+function parseDict(parser: StarlarkParser): StarlarkValue {
   const items = parseSequence(parser, "}");
   const pairs = items.flatMap((item, index) => {
     const even = index % 2 === 0;
@@ -385,107 +418,59 @@ const parseDict = (parser: StarlarkParser): StarlarkValue => {
   const entries = Object.fromEntries(pairs);
   const dict: StarlarkValue = { kind: "dict", entries };
   return dict;
-};
+}
 
-const BRACKET_PARSERS: Record<string, (parser: StarlarkParser) => StarlarkValue> = {
-  "[": parseList,
-  "(": parseParenthesized,
-  "{": parseDict,
-};
-
-export const parseStarlark = (content: string, loader: StarlarkLoader): StarlarkModule => {
-  const statements = splitStatements(tokenizeStarlark(content));
-  const globals: Record<string, StarlarkValue> = {};
-  const topLevel = statements.filter((statement) => statement.indent === 0);
-  topLevel.forEach((statement) => evaluateTopLevel(statement, globals, loader));
-  const calls = collectCalls(statements, globals);
-  const module = { calls, globals };
-  return module;
-};
-
-const evaluateTopLevel = (
-  statement: StarlarkStatement,
-  globals: Record<string, StarlarkValue>,
-  loader: StarlarkLoader,
-): void => {
-  const [first, second] = statement.tokens;
-  const load = first?.value === "load" && isOp(second, "(");
-  if (load) {
-    bindLoad(statement, globals, loader);
-    return;
+const skipExpression = (parser: StarlarkParser): void => {
+  const state = { depth: 0 };
+  const stop = () => {
+    const token = peek(parser);
+    const outer = state.depth === 0 && isTerminator(token);
+    const finished = outer || !token;
+    return finished;
+  };
+  while (!stop()) {
+    const token = advance(parser)!;
+    state.depth += bracketDelta(token);
   }
-  assignStatement(statement, globals, globals);
 };
 
-const assignStatement = (
-  statement: StarlarkStatement,
-  scope: Record<string, StarlarkValue>,
-  globals: Record<string, StarlarkValue>,
-): void => {
-  const [first, second] = statement.tokens;
-  const assignment = first?.type === "name" && (isOp(second, "=") || isOp(second, "+="));
-  if (!assignment) return;
-  const tokens = statement.tokens.slice(2);
-  const parser = { tokens, position: 0, globals };
-  const value = parseExpression(parser);
-  const augmented = isOp(second, "+=");
-  const previous = scope[first.value] ?? UNKNOWN;
-  scope[first.value] = augmented ? combineValues("+", previous, value) : value;
+const isTerminator = (token: StarlarkToken | undefined): boolean => {
+  if (!token) return true;
+  const terminator = token.type === "op" && TERMINATORS.has(token.value);
+  return terminator;
 };
 
-const bindLoad = (
-  statement: StarlarkStatement,
-  globals: Record<string, StarlarkValue>,
-  loader: StarlarkLoader,
-): void => {
-  const { tokens } = statement;
-  const parser = { tokens, position: 0, globals };
-  const call = parsePostfix(parser) as StarlarkCall;
-  const [label, ...symbols] = call.args;
-  if (typeof label !== "string") throw new Error("Unsupported Starlark load label");
-  const exports = loader(label);
-  const named = symbols.filter((symbol): symbol is string => typeof symbol === "string");
-  const aliases = Object.entries(call.kwargs).filter(([, symbol]) => typeof symbol === "string");
-  const bindings = named.map((name) => [name, name]).concat(aliases as Array<[string, string]>);
-  bindings.forEach(([local, name]) => {
-    const symbol: StarlarkValue = { kind: "symbol", label, name };
-    globals[local] = exports[name] ?? symbol;
-  });
+const parseSequence = (parser: StarlarkParser, close: string): StarlarkValue[] => {
+  advance(parser);
+  const items: StarlarkValue[] = [];
+  while (!isOp(peek(parser), close)) {
+    items[items.length] = parseExpression(parser);
+    const separated = isOp(peek(parser), ",") || isOp(peek(parser), ":");
+    if (separated) advance(parser);
+  }
+  advance(parser);
+  return items;
 };
 
-const collectCalls = (
-  statements: StarlarkStatement[],
-  globals: Record<string, StarlarkValue>,
-): StarlarkCall[] => {
-  const locals: Record<string, StarlarkValue> = {};
-  const state = { locals };
-  const found: StarlarkCall[][] = [];
-  statements.forEach((statement) => {
-    const nested = statement.indent > 0;
-    if (!nested) state.locals = {};
-    const scope = Object.assign({}, globals, state.locals);
-    if (nested) assignStatement(statement, state.locals, scope);
-    found[found.length] = statementCall(statement, scope);
-  });
-  const calls = found.flat();
-  return calls;
+const bracketDelta = (token: StarlarkToken): number => {
+  if (token.type !== "op") return 0;
+  if (OPENING.has(token.value)) return 1;
+  const delta = CLOSING.has(token.value) ? -1 : 0;
+  return delta;
 };
 
-const statementCall = (
-  statement: StarlarkStatement,
-  globals: Record<string, StarlarkValue>,
-): StarlarkCall[] => {
-  const [first] = statement.tokens;
-  const none: StarlarkCall[] = [];
-  const candidate = first?.type === "name" && !KEYWORDS.has(first.value);
-  if (!candidate) return none;
-  const { tokens } = statement;
-  const parser = { tokens, position: 0, globals };
-  const value = parseExpression(parser);
-  const complete = parser.position === statement.tokens.length;
-  const call = typeof value === "object" && value?.kind === "call";
-  const found = complete && call && value.base !== "load";
-  if (!found) return none;
-  const calls = [value as StarlarkCall];
-  return calls;
+const peek = (parser: StarlarkParser, offset = 0): StarlarkToken | undefined => {
+  const token = parser.tokens[parser.position + offset];
+  return token;
+};
+
+const advance = (parser: StarlarkParser): StarlarkToken | undefined => {
+  const token = parser.tokens[parser.position];
+  parser.position += 1;
+  return token;
+};
+
+const isOp = (token: StarlarkToken | undefined, value: string): boolean => {
+  const matches = token?.type === "op" && token.value === value;
+  return matches;
 };

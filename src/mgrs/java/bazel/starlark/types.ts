@@ -25,6 +25,7 @@ export type StarlarkValue =
   | StarlarkDict
   | StarlarkSymbol
   | StarlarkCall
+  | { kind: "macro" }
   | StarlarkUnknown;
 
 export type StarlarkStatement = { indent: number; tokens: StarlarkToken[] };

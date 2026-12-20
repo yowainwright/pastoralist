@@ -4,6 +4,13 @@ import { parseStarlark } from "../../../../../../src/mgrs/java/bazel/starlark/in
 
 const noLoads = () => ({});
 
+test("starlark: rejects mismatched delimiters and incomplete arguments", () => {
+  const malformed = ["install(]", "items = [)", "items = {]", "install(", "items = [1,", "f(a=)"];
+  malformed.forEach((source) => {
+    assert.throws(() => parseStarlark(source, noLoads), /Starlark expression/);
+  });
+});
+
 const versionLoader = (label: string) => {
   const GUAVA = `33.3.1-jre from ${label}`;
   const values = { GUAVA };

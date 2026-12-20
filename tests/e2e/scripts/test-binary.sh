@@ -67,6 +67,7 @@ test_uv_tracking() {
   uv_project="$temp_dir/uv"
   mkdir -p "$uv_project"
   cp tests/e2e/fixtures/uv/pyproject.toml tests/e2e/fixtures/uv/uv.lock "$uv_project/"
+  cp tests/e2e/fixtures/maven/pom.xml "$uv_project/"
   uv_output=$(run_binary --root "$uv_project" --outputFormat json)
   printf '%s\n' "$uv_output" | grep -Fq '"urllib3":"==2.8.0"' || fail "binary uv override"
   grep -Fq 'requests' "$uv_project/.pastoralistrc" || fail "binary uv dependency tracking"
@@ -144,7 +145,7 @@ test_conda_invalid_yaml() {
   printf '[PASS] binary invalid YAML preserves ledger\n'
 }
 
-test_python_tracking() {
+test_native_tracking() {
   manager="${1:?}" input="${2:?}" count="${3:?}"
   manager_project="$temp_dir/$manager"
   mkdir -p "$manager_project"
@@ -156,7 +157,7 @@ test_python_tracking() {
   grep -Fq '"success":true' "$temp_dir/$manager-result.json" || fail "binary $manager tracking"
   grep -Fq "\"overrideCount\":$count" "$temp_dir/$manager-result.json" || fail "binary $manager override count"
   cmp "tests/e2e/fixtures/$manager/$input" "$manager_project/$input" || fail "binary $manager input changed"
-  printf '[PASS] binary %s tracking without Node.js or Python\n' "$manager"
+  printf '[PASS] binary %s tracking without external runtimes\n' "$manager"
 }
 
 test_yarn_tracking() {
@@ -185,11 +186,14 @@ main() {
   test_uv_saved_ledger
   test_conda_tracking
   test_pixi_tracking
-  test_python_tracking pdm pyproject.toml 1
-  test_python_tracking pip requirements.txt 0
-  test_python_tracking hatch hatch.toml 0
-  test_python_tracking poetry pyproject.toml 0
-  test_python_tracking pipenv Pipfile 0
+  test_native_tracking pdm pyproject.toml 1
+  test_native_tracking pip requirements.txt 0
+  test_native_tracking hatch hatch.toml 0
+  test_native_tracking poetry pyproject.toml 0
+  test_native_tracking pipenv Pipfile 0
+  test_native_tracking maven pom.xml 2
+  test_native_tracking gradle build.gradle.kts 2
+  test_native_tracking bazel MODULE.bazel 1
   test_yarn_tracking
 }
 

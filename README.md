@@ -131,7 +131,8 @@ security checks, fixes, best-case selection, and removal remain unsupported.
 The standalone binary includes Python tracking without requiring an installed
 Node.js, Python, or native package manager.
 
-Preview Java tracking:
+Java tracking requires `--path`. Without it, Pastoralist ignores Java build files
+and uses the existing JavaScript and Python discovery rules.
 
 ```sh
 pastoralist --path pom.xml --dry-run
@@ -139,33 +140,11 @@ pastoralist --path build.gradle.kts --dry-run
 pastoralist --path MODULE.bazel --dry-run
 ```
 
-Java records use the `Maven` ecosystem and `group:artifact` names. Managed Maven
-versions and forced Gradle or Bazel versions are overrides; BOMs, platforms and
-Gradle constraints are constraints; Bazel `version_conflict_policy = "pinned"`
-artifacts are pins; Gradle substitutions and Bazel `override`/`override_targets`
-are sources. Bazel reads local `load()` labels and uses `maven_install.json` to name
-transitive dependents. Maven and Gradle have no lockfile dependency graph, so their
-usage is reported as unknown. Build files stay unchanged. Java security checks,
-fixes, best-case selection, and removal remain unsupported, as do Gradle version
-catalogs and Bazel module overrides such as `single_version_override`.
-
-> [!IMPORTANT]
-> **JavaScript and Java in the same folder: `package.json` wins.** When a folder has
-> both `package.json` and a Java build file (`pom.xml`, `build.gradle(.kts)`,
-> `settings.gradle(.kts)`, `MODULE.bazel` or `WORKSPACE`) and you run `pastoralist`
-> without `--path`, Pastoralist tracks `package.json` only and ignores the Java build.
-> Existing JavaScript projects that also build with Maven, Gradle or Bazel (for
-> example a Spring Boot app with a bundled frontend) keep working unchanged, including
-> `postinstall` runs. To track the Java build in that folder, pass its file:
->
-> ```sh
-> pastoralist --path pom.xml
-> ```
->
-> Java records are written to `.pastoralistrc`. Once that file exists, later
-> `package.json` runs share it: Java entries are kept and npm entries are written
-> there, tagged `"ecosystem": "npm"`, the same way Python projects share it. A folder
-> with both a Python manifest and a Java build file has no default; pass `--path`.
+Pastoralist records Java declarations in `.pastoralistrc` with the `Maven`
+ecosystem and `group:artifact` names. It leaves build files unchanged.
+Bazel can use `maven_install.json` to identify transitive dependents. Maven and
+Gradle report unknown transitive usage. Java security checks, fixes, best-case
+selection and automatic removal are unsupported.
 
 See the [package-manager reference](https://jeffry.in/pastoralist/docs/api-reference/#other-package-managers) for details.
 

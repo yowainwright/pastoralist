@@ -17,12 +17,14 @@ export type NativeDeclaration = EcosystemDeclaration & {
   inputs?: string[];
 };
 
+export type NativeManifest = DependencyManifest & { scope?: string };
+
 export type NativeProject = {
   manager: NativeManager;
   tracking: DependencyTracking;
   packageCount: number;
   declarations?: EcosystemDeclaration[];
-  manifests?: DependencyManifest[];
+  manifests?: NativeManifest[];
   root?: string;
   sources?: string[];
   input?: string;

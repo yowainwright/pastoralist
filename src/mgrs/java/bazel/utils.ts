@@ -68,10 +68,66 @@ export const classifyBazelCall = (
   return classified;
 };
 
-const isRecordCall = (value: StarlarkValue | undefined): value is StarlarkCall => {
-  const call = typeof value === "object" && value?.kind === "call";
-  const matches = Boolean(call);
+export const specCoordinate = (value: StarlarkValue): MavenCoordinate => {
+  if (typeof value === "string") {
+    const coordinate = parseMavenCoordinate(value);
+    return coordinate;
+  }
+  if (!isArtifactSpec(value)) throw new Error("rules_jvm_external artifacts must be literal");
+  const coordinate = callCoordinate(value);
+  return coordinate;
+};
+
+export const isArtifactSpec = (value: StarlarkValue): value is StarlarkCall => {
+  if (!isRecordCall(value)) return false;
+  const artifact = value.path.length === 1 && value.path[0] === "artifact";
+  const target = value.target;
+  const symbol = typeof target === "object" && target?.kind === "symbol";
+  const specs = symbol && RULES_JVM_EXTERNAL.test(target.label) && target.name === "maven";
+  const fallback = target === undefined && value.base === "maven";
+  const matches = artifact && (specs || fallback);
   return matches;
+};
+
+export const callCoordinate = (value: StarlarkCall): MavenCoordinate => {
+  const group = stringArgument(value, "group", 0);
+  const artifact = stringArgument(value, "artifact", 1);
+  const complete = group && artifact;
+  if (!complete) throw new Error("rules_jvm_external artifacts require group and artifact");
+  const version = stringArgument(value, "version", 2) ?? "";
+  const packaging = stringArgument(value, "packaging", 3);
+  const classifier = stringArgument(value, "classifier", 4);
+  const coordinate = { group, artifact, version, packaging, classifier };
+  return coordinate;
+};
+
+export const stringArgument = (call: StarlarkCall, name: string, position = -1) => {
+  const value = Object.hasOwn(call.kwargs, name) ? call.kwargs[name] : call.args[position];
+  const missing = value === undefined || value === null;
+  if (missing) return undefined;
+  if (typeof value !== "string")
+    throw new Error(`rules_jvm_external ${name} must be a literal string`);
+  return value;
+};
+
+export const listArgument = (call: StarlarkCall, name: string): StarlarkValue[] => {
+  const value = call.kwargs[name];
+  const empty: StarlarkValue[] = [];
+  if (value === undefined) return empty;
+  if (!isList(value)) throw new Error(`rules_jvm_external ${name} must be a literal list`);
+  const { items } = value;
+  return items;
+};
+
+export const booleanArgument = (call: StarlarkCall, name: string): boolean => {
+  const value = call.kwargs[name];
+  const truthy = value === true || ["true", "on"].includes(String(value));
+  return truthy;
+};
+
+export const coordinateName = (coordinate: Pick<MavenCoordinate, "group" | "artifact">) => {
+  const name = mavenName(coordinate.group, coordinate.artifact);
+  return name;
 };
 
 const isWorkspaceInstall = (call: StarlarkCall): boolean => {
@@ -103,64 +159,8 @@ const extensionMethod = (call: StarlarkCall): BazelCallKind | undefined => {
   return kind;
 };
 
-export const isArtifactSpec = (value: StarlarkValue): value is StarlarkCall => {
-  if (!isRecordCall(value)) return false;
-  const artifact = value.path.length === 1 && value.path[0] === "artifact";
-  const target = value.target;
-  const symbol = typeof target === "object" && target?.kind === "symbol";
-  const specs = symbol && RULES_JVM_EXTERNAL.test(target.label) && target.name === "maven";
-  const fallback = target === undefined && value.base === "maven";
-  const matches = artifact && (specs || fallback);
+const isRecordCall = (value: StarlarkValue | undefined): value is StarlarkCall => {
+  const call = typeof value === "object" && value?.kind === "call";
+  const matches = Boolean(call);
   return matches;
-};
-
-export const stringArgument = (call: StarlarkCall, name: string, position = -1) => {
-  const value = Object.hasOwn(call.kwargs, name) ? call.kwargs[name] : call.args[position];
-  const missing = value === undefined || value === null;
-  if (missing) return undefined;
-  if (typeof value !== "string")
-    throw new Error(`rules_jvm_external ${name} must be a literal string`);
-  return value;
-};
-
-export const listArgument = (call: StarlarkCall, name: string): StarlarkValue[] => {
-  const value = call.kwargs[name];
-  const empty: StarlarkValue[] = [];
-  if (value === undefined) return empty;
-  if (!isList(value)) throw new Error(`rules_jvm_external ${name} must be a literal list`);
-  const { items } = value;
-  return items;
-};
-
-export const booleanArgument = (call: StarlarkCall, name: string): boolean => {
-  const value = call.kwargs[name];
-  const truthy = value === true || ["true", "on"].includes(String(value));
-  return truthy;
-};
-
-export const specCoordinate = (value: StarlarkValue): MavenCoordinate => {
-  if (typeof value === "string") {
-    const coordinate = parseMavenCoordinate(value);
-    return coordinate;
-  }
-  if (!isArtifactSpec(value)) throw new Error("rules_jvm_external artifacts must be literal");
-  const coordinate = callCoordinate(value);
-  return coordinate;
-};
-
-export const callCoordinate = (value: StarlarkCall): MavenCoordinate => {
-  const group = stringArgument(value, "group", 0);
-  const artifact = stringArgument(value, "artifact", 1);
-  const complete = group && artifact;
-  if (!complete) throw new Error("rules_jvm_external artifacts require group and artifact");
-  const version = stringArgument(value, "version", 2) ?? "";
-  const packaging = stringArgument(value, "packaging", 3);
-  const classifier = stringArgument(value, "classifier", 4);
-  const coordinate = { group, artifact, version, packaging, classifier };
-  return coordinate;
-};
-
-export const coordinateName = (coordinate: Pick<MavenCoordinate, "group" | "artifact">) => {
-  const name = mavenName(coordinate.group, coordinate.artifact);
-  return name;
 };

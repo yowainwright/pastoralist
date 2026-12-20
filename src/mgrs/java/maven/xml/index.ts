@@ -30,6 +30,38 @@ export const parseXml = (content: string): XmlElement => {
   return root;
 };
 
+export const xmlText = (
+  element: XmlElement | undefined,
+  ...names: string[]
+): string | undefined => {
+  const found = xmlChild(element, ...names);
+  const text = found?.text.trim();
+  return text;
+};
+
+export const xmlChild = (
+  element: XmlElement | undefined,
+  ...names: string[]
+): XmlElement | undefined => {
+  const found = names.reduce<XmlElement | undefined>(
+    (current, name) => xmlChildren(current, name)[0],
+    element,
+  );
+  return found;
+};
+
+export const xmlChildren = (element: XmlElement | undefined, name: string): XmlElement[] => {
+  const children = element?.children.filter((child) => child.name === name) ?? [];
+  return children;
+};
+
+export const decodeXmlEntities = (text: string): string => {
+  const decoded = text.replace(/&([^;\s]*);/g, (_match, entity: string) => decodeXmlEntity(entity));
+  const stray = /&(?![^;\s]*;)/.test(text);
+  if (stray) throw new Error("Malformed XML entity");
+  return decoded;
+};
+
 const readXmlToken = (match: RegExpExecArray, state: XmlState): void => {
   if (match.index !== state.offset) throw new Error("Malformed XML document");
   state.offset = match.index + match[0].length;
@@ -99,13 +131,6 @@ const localName = (name: string): string => {
   return local;
 };
 
-export const decodeXmlEntities = (text: string): string => {
-  const decoded = text.replace(/&([^;\s]*);/g, (_match, entity: string) => decodeXmlEntity(entity));
-  const stray = /&(?![^;\s]*;)/.test(text);
-  if (stray) throw new Error("Malformed XML entity");
-  return decoded;
-};
-
 const decodeXmlEntity = (entity: string): string => {
   const numeric = /^#(?:x([0-9a-f]+)|(\d+))$/i.exec(entity);
   if (numeric) {
@@ -116,29 +141,4 @@ const decodeXmlEntity = (entity: string): string => {
   const named = XML_ENTITIES[entity];
   if (named === undefined) throw new Error(`Unsupported XML entity: &${entity};`);
   return named;
-};
-
-export const xmlChildren = (element: XmlElement | undefined, name: string): XmlElement[] => {
-  const children = element?.children.filter((child) => child.name === name) ?? [];
-  return children;
-};
-
-export const xmlChild = (
-  element: XmlElement | undefined,
-  ...names: string[]
-): XmlElement | undefined => {
-  const found = names.reduce<XmlElement | undefined>(
-    (current, name) => xmlChildren(current, name)[0],
-    element,
-  );
-  return found;
-};
-
-export const xmlText = (
-  element: XmlElement | undefined,
-  ...names: string[]
-): string | undefined => {
-  const found = xmlChild(element, ...names);
-  const text = found?.text.trim();
-  return text;
 };

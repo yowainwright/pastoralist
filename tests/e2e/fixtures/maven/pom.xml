@@ -9,7 +9,8 @@
     <module>core</module>
   </modules>
   <properties>
-    <jackson.version>2.17.2</jackson.version>
+    <jackson.version>2.18.11</jackson.version>
+    <snakeyaml.version>2.3</snakeyaml.version>
   </properties>
   <dependencyManagement>
     <dependencies>

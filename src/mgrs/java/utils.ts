@@ -1,4 +1,4 @@
-import { realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { relative, sep, win32 } from "node:path";
 import type { DependencyManifest, DependencyTracking } from "../../core/dep-tracker";
 import type { PastoralistJSON } from "../../types";
@@ -37,6 +37,24 @@ const MAVEN_PACKAGING_TYPES = new Set([
   "zip",
 ]);
 
+export const createJavaProject = (input: JavaProjectInput): JavaProject => {
+  const { path, root, manager, declarations, manifests, sources } = input;
+  const tracking = input.tracking ?? incompleteTracking(manifests);
+  const packageCount = input.packageCount ?? 0;
+  const inputSource = javaRelativePath(root, path);
+  const nativeFields = { manager, declarations, manifests, root, sources, input: inputSource };
+  const nativeProject: NativeProject = Object.assign({ tracking, packageCount }, nativeFields);
+  const config = javaConfig(input, inputSource);
+  const project = { config, nativeProject };
+  return project;
+};
+
+export const isJavaInput = (path: string): boolean => {
+  const manager = javaInputManager(path);
+  const supported = manager !== undefined;
+  return supported;
+};
+
 export const javaInputManager = (path: string): JavaManager | undefined => {
   const filename = win32.basename(path);
   const maven = filename === MAVEN_MANIFEST_FILENAME || filename.endsWith(".pom");
@@ -52,15 +70,9 @@ export const javaInputManager = (path: string): JavaManager | undefined => {
 };
 
 export const isRegularFile = (path: string): boolean => {
-  const stats = statSync(path, { throwIfNoEntry: false });
-  const regular = stats?.isFile() ?? false;
+  const filename = String(path);
+  const regular = existsSync(filename) && statSync(filename).isFile();
   return regular;
-};
-
-export const isJavaInput = (path: string): boolean => {
-  const manager = javaInputManager(path);
-  const supported = manager !== undefined;
-  return supported;
 };
 
 export const javaRelativePath = (root: string, path: string): string => {
@@ -86,6 +98,56 @@ export const parseMavenCoordinate = (coordinates: string): MavenCoordinate => {
   const fields = coordinateFields(rest);
   const coordinate = Object.assign({ group, artifact }, fields);
   return coordinate;
+};
+
+export const coordinateScope = (coordinate: Partial<MavenCoordinate>, context = ""): string => {
+  const defaultPackaging = coordinate.packaging === "jar";
+  const packaging = !defaultPackaging && coordinate.packaging;
+  const qualifiers = [
+    context,
+    packaging && `packaging=${packaging}`,
+    coordinate.classifier && `classifier=${coordinate.classifier}`,
+  ];
+  const scope = qualifiers.filter(Boolean).join("; ");
+  return scope;
+};
+
+export const joinScopes = (...scopes: Array<string | undefined>): string => {
+  const scope = scopes.filter(Boolean).join("; ");
+  return scope;
+};
+
+export const javaDeclaration = (
+  fields: Omit<JavaDeclaration, "ecosystem" | "scope"> & { scope?: string },
+): JavaDeclaration => {
+  const scope = fields.scope ?? "";
+  const declaration: JavaDeclaration = Object.assign({}, fields, {
+    scope,
+    ecosystem: JAVA_ECOSYSTEM,
+  });
+  return declaration;
+};
+
+export const javaOverrides = (declarations: JavaDeclaration[], source: string) => {
+  const global = declarations.filter((item) => {
+    const owned = item.kind === "override" && item.source === source;
+    const unscoped = owned && item.scope === "";
+    return unscoped;
+  });
+  const entries = global.toReversed().map(({ name, value }) => [name, value] as const);
+  const overrides: Record<string, string> = Object.fromEntries(entries);
+  return overrides;
+};
+
+export const incompleteTracking = (manifests: DependencyManifest[]): DependencyTracking => {
+  const entries = manifests.map((manifest) => {
+    const dependents = {};
+    const evidence = { dependents, complete: false };
+    const entry = [manifest.path, evidence] as const;
+    return entry;
+  });
+  const tracking = Object.fromEntries(entries);
+  return tracking;
 };
 
 const coordinateFields = (rest: string[]): Omit<MavenCoordinate, "group" | "artifact"> => {
@@ -136,68 +198,6 @@ const withOptional = (
   return fields;
 };
 
-export const coordinateScope = (coordinate: Partial<MavenCoordinate>, context = ""): string => {
-  const defaultPackaging = coordinate.packaging === "jar";
-  const packaging = !defaultPackaging && coordinate.packaging;
-  const qualifiers = [
-    context,
-    packaging && `packaging=${packaging}`,
-    coordinate.classifier && `classifier=${coordinate.classifier}`,
-  ];
-  const scope = qualifiers.filter(Boolean).join("; ");
-  return scope;
-};
-
-export const joinScopes = (...scopes: Array<string | undefined>): string => {
-  const scope = scopes.filter(Boolean).join("; ");
-  return scope;
-};
-
-export const javaDeclaration = (
-  fields: Omit<JavaDeclaration, "ecosystem" | "scope"> & { scope?: string },
-): JavaDeclaration => {
-  const scope = fields.scope ?? "";
-  const declaration: JavaDeclaration = Object.assign({}, fields, {
-    scope,
-    ecosystem: JAVA_ECOSYSTEM,
-  });
-  return declaration;
-};
-
-export const incompleteTracking = (manifests: DependencyManifest[]): DependencyTracking => {
-  const entries = manifests.map((manifest) => {
-    const dependents = {};
-    const evidence = { dependents, complete: false };
-    const entry = [manifest.path, evidence] as const;
-    return entry;
-  });
-  const tracking = Object.fromEntries(entries);
-  return tracking;
-};
-
-export const javaOverrides = (declarations: JavaDeclaration[], source: string) => {
-  const global = declarations.filter((item) => {
-    const owned = item.kind === "override" && item.source === source;
-    const unscoped = owned && item.scope === "";
-    return unscoped;
-  });
-  const entries = global.toReversed().map(({ name, value }) => [name, value] as const);
-  const overrides: Record<string, string> = Object.fromEntries(entries);
-  return overrides;
-};
-
-export const createJavaProject = (input: JavaProjectInput): JavaProject => {
-  const { path, root, manager, declarations, manifests, sources } = input;
-  const tracking = input.tracking ?? incompleteTracking(manifests);
-  const packageCount = input.packageCount ?? 0;
-  const inputSource = javaRelativePath(root, path);
-  const nativeFields = { manager, declarations, manifests, root, sources, input: inputSource };
-  const nativeProject: NativeProject = Object.assign({ tracking, packageCount }, nativeFields);
-  const config = javaConfig(input, inputSource);
-  const project = { config, nativeProject };
-  return project;
-};
-
 const javaConfig = (input: JavaProjectInput, source: string): PastoralistJSON => {
   const rootManifest = input.manifests[0];
   const dependencies = rootManifest?.dependencies ?? {};
@@ -206,9 +206,4 @@ const javaConfig = (input: JavaProjectInput, source: string): PastoralistJSON =>
   const overrides = javaOverrides(input.declarations, source);
   const config = { name, version, dependencies, overrides };
   return config;
-};
-
-export const uniqueSources = (sources: string[]): string[] => {
-  const unique = Array.from(new Set(sources));
-  return unique;
 };

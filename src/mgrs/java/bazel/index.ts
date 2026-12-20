@@ -3,25 +3,18 @@ import { basename, resolve } from "node:path";
 import {
   trackDependencies,
   type DependencyDiagnostic,
-  type DependencyManifest,
   type TrackedDependencies,
 } from "../../../core/dep-tracker";
-import {
-  BAZEL_MODULE_FILENAME,
-  BAZEL_WORKSPACE_FILENAMES,
-  JAVA_MAX_INCLUDE_DEPTH,
-} from "../constants";
+import { JAVA_MAX_INCLUDE_DEPTH } from "../constants";
 import type { JavaDeclaration, JavaManager, JavaProject, MavenCoordinate } from "../types";
 import {
   coordinateScope,
   createJavaProject,
-  isRegularFile,
   javaDeclaration,
   javaRelativePath,
   joinScopes,
   parseMavenCoordinate,
 } from "../utils";
-import { groupBy } from "../../../utils";
 import { readMavenInstallLock } from "./lockfile";
 import { parseStarlark, type StarlarkValue } from "./starlark";
 import {
@@ -64,41 +57,25 @@ const NO_RECORDS: BazelRecord[] = [];
 
 export { bazelWorkspaceRoot } from "./utils";
 
-export const detectBazelProject = (root: string): boolean => {
-  const lockfile = isRegularFile(resolve(root, "maven_install.json"));
-  if (lockfile) return true;
-  const files = [BAZEL_MODULE_FILENAME].concat(BAZEL_WORKSPACE_FILENAMES);
-  const detected = files.some((file) => declaresRulesJvmExternal(resolve(root, file)));
-  return detected;
-};
-
-export const resolveBazelInput = (root: string): string | undefined => {
-  const files = [BAZEL_MODULE_FILENAME].concat(BAZEL_WORKSPACE_FILENAMES);
-  const paths = files.map((file) => resolve(root, file)).filter(isRegularFile);
-  const declared = paths.filter(declaresRulesJvmExternal);
-  const [input] = declared.concat(paths);
-  return input;
-};
-
-const declaresRulesJvmExternal = (path: string): boolean => {
-  if (!isRegularFile(path)) return false;
-  const content = readFileSync(path, "utf8");
-  const declared = /rules_jvm_external|maven_install/.test(content);
-  return declared;
+const REPOSITORY_HANDLERS: Partial<
+  Record<BazelCall["kind"], (repository: BazelRepository, call: BazelCall) => BazelRepository>
+> = {
+  install: installRepository,
+  workspace_install: installRepository,
+  artifact: artifactRepository,
+  amend_artifact: amendRepository,
+  override: overrideRepository,
 };
 
 export const loadBazelProject = (path: string, root = bazelWorkspaceRoot(path)): JavaProject => {
   const selected = resolve(path);
   const reader = createBazelReader(root);
   readBazelFile(selected, reader, []);
-  const repositories = collectRepositories(reader.calls);
-  const declarations = Object.values(repositories).flatMap(repositoryDeclarations);
+  const repositories = Object.values(collectRepositories(reader.calls));
+  const declarations = repositories.flatMap(repositoryDeclarations);
   const moduleName = bazelModuleName(reader.calls) ?? basename(root);
-  const dependencies = bazelDependencies(repositories);
-  const manifest: DependencyManifest = { path: selected, name: moduleName, dependencies };
-  const { tracking, packageCount } = bazelTracking(repositories, manifest, root);
+  const { manifests, tracking, packageCount } = bazelTracking(repositories, moduleName, root);
   const manager: JavaManager = "bazel";
-  const manifests = [manifest];
   const { sources: files } = reader;
   const fields = { path, root, manager, declarations, manifests, sources: files, tracking };
   const input = Object.assign(fields, { packageCount, name: moduleName });
@@ -112,6 +89,24 @@ const createBazelReader = (root: string): BazelReader => {
   const exports = new Map<string, Record<string, StarlarkValue>>();
   const reader: BazelReader = { root, sources, exports, calls };
   return reader;
+};
+
+const loadBazelLabel = (label: string, from: string, reader: BazelReader, stack: string[]) => {
+  const path = resolveLocalLabel(label, reader.root, from);
+  const available = path !== undefined && existsSync(path);
+  if (!available) return NO_VALUES;
+  const exports = readBazelFile(path, reader, stack);
+  return exports;
+};
+
+const includeBazelFile = (call: BazelCall, reader: BazelReader, stack: string[]): void => {
+  if (call.kind !== "include") return;
+  const [label] = call.call.args;
+  if (typeof label !== "string") throw new Error("Bazel include labels must be literal strings");
+  const path = resolveLocalLabel(label, reader.root, call.file);
+  const missing = path === undefined || !existsSync(path);
+  if (missing) throw new Error(`Bazel include not found: ${label}`);
+  readBazelFile(path, reader, stack);
 };
 
 const readBazelFile = (path: string, reader: BazelReader, stack: string[]) => {
@@ -132,24 +127,6 @@ const readBazelFile = (path: string, reader: BazelReader, stack: string[]) => {
   classified.forEach((call) => includeBazelFile(call, reader, nested));
   const { globals } = module;
   return globals;
-};
-
-const loadBazelLabel = (label: string, from: string, reader: BazelReader, stack: string[]) => {
-  const path = resolveLocalLabel(label, reader.root, from);
-  const available = path !== undefined && existsSync(path);
-  if (!available) return NO_VALUES;
-  const exports = readBazelFile(path, reader, stack);
-  return exports;
-};
-
-const includeBazelFile = (call: BazelCall, reader: BazelReader, stack: string[]): void => {
-  if (call.kind !== "include") return;
-  const [label] = call.call.args;
-  if (typeof label !== "string") throw new Error("Bazel include labels must be literal strings");
-  const path = resolveLocalLabel(label, reader.root, call.file);
-  const missing = path === undefined || !existsSync(path);
-  if (missing) throw new Error(`Bazel include not found: ${label}`);
-  readBazelFile(path, reader, stack);
 };
 
 const bazelModuleName = (calls: BazelCall[]): string | undefined => {
@@ -181,7 +158,7 @@ const emptyRepository = (name: string): BazelRepository => {
   return repository;
 };
 
-const installRepository = (repository: BazelRepository, call: BazelCall): BazelRepository => {
+function installRepository(repository: BazelRepository, call: BazelCall): BazelRepository {
   const { dev, file, source } = call;
   const artifacts = listArgument(call.call, "artifacts").map((item) => {
     const coordinate = specCoordinate(item);
@@ -199,7 +176,7 @@ const installRepository = (repository: BazelRepository, call: BazelCall): BazelR
   const merged = mergeRepository(repository, { artifacts, boms, targets });
   const result = Object.assign(merged, { pinned, lock });
   return result;
-};
+}
 
 const bomRecord = (item: StarlarkValue, source: string, dev: boolean): BazelRecord => {
   if (typeof item !== "string") throw new Error("rules_jvm_external boms must be literal strings");
@@ -226,18 +203,7 @@ const overrideTargets = (call: BazelCall): BazelRecord[] => {
   return records;
 };
 
-const mergeRepository = (
-  repository: BazelRepository,
-  additions: Pick<BazelRepository, "artifacts" | "boms" | "targets">,
-): BazelRepository => {
-  const artifacts = repository.artifacts.concat(additions.artifacts);
-  const boms = repository.boms.concat(additions.boms);
-  const targets = repository.targets.concat(additions.targets);
-  const merged = Object.assign({}, repository, { artifacts, boms, targets });
-  return merged;
-};
-
-const artifactRepository = (repository: BazelRepository, call: BazelCall): BazelRepository => {
+function artifactRepository(repository: BazelRepository, call: BazelCall): BazelRepository {
   const coordinate = callCoordinate(call.call);
   const forced = booleanArgument(call.call, "force_version");
   const { dev, source } = call;
@@ -245,9 +211,9 @@ const artifactRepository = (repository: BazelRepository, call: BazelCall): Bazel
   const artifacts = [spec];
   const merged = mergeRepository(repository, { artifacts, boms: NO_RECORDS, targets: NO_RECORDS });
   return merged;
-};
+}
 
-const amendRepository = (repository: BazelRepository, call: BazelCall): BazelRepository => {
+function amendRepository(repository: BazelRepository, call: BazelCall): BazelRepository {
   const coordinates = stringArgument(call.call, "coordinates");
   const forced = booleanArgument(call.call, "force_version");
   const applies = coordinates && forced;
@@ -256,9 +222,9 @@ const amendRepository = (repository: BazelRepository, call: BazelCall): BazelRep
   const amended = repository.amended.concat(name);
   const result = Object.assign({}, repository, { amended });
   return result;
-};
+}
 
-const overrideRepository = (repository: BazelRepository, call: BazelCall): BazelRepository => {
+function overrideRepository(repository: BazelRepository, call: BazelCall): BazelRepository {
   const coordinates = stringArgument(call.call, "coordinates");
   const target = stringArgument(call.call, "target");
   const complete = coordinates && target;
@@ -273,21 +239,21 @@ const overrideRepository = (repository: BazelRepository, call: BazelCall): Bazel
     targets,
   });
   return merged;
-};
+}
 
-const REPOSITORY_HANDLERS: Partial<
-  Record<BazelCall["kind"], (repository: BazelRepository, call: BazelCall) => BazelRepository>
-> = {
-  install: installRepository,
-  workspace_install: installRepository,
-  artifact: artifactRepository,
-  amend_artifact: amendRepository,
-  override: overrideRepository,
+const mergeRepository = (
+  repository: BazelRepository,
+  additions: Pick<BazelRepository, "artifacts" | "boms" | "targets">,
+): BazelRepository => {
+  const artifacts = repository.artifacts.concat(additions.artifacts);
+  const boms = repository.boms.concat(additions.boms);
+  const targets = repository.targets.concat(additions.targets);
+  const merged = Object.assign({}, repository, { artifacts, boms, targets });
+  return merged;
 };
 
 const repositoryDeclarations = (repository: BazelRepository): JavaDeclaration[] => {
-  const defaultRepository = repository.name === DEFAULT_REPOSITORY;
-  const context = defaultRepository ? "" : `repository:${repository.name}`;
+  const context = repositoryScope(repository);
   const artifacts = repository.artifacts.flatMap((spec) =>
     artifactDeclaration(repository, spec, context),
   );
@@ -328,38 +294,44 @@ const recordDeclaration = (
   return declaration;
 };
 
-const bazelDependencies = (repositories: BazelRepositories): Record<string, string> => {
-  const artifacts = Object.values(repositories).flatMap((repository) => repository.artifacts);
+const bazelTracking = (repositories: BazelRepository[], name: string, root: string) => {
+  const tracked = repositories.map((repository) => trackRepository(repository, root, name));
+  const manifests = tracked.map((entry) => entry.manifest);
+  const entries = tracked.map((entry) => [entry.manifest.path, entry.tracking] as const);
+  const tracking = Object.fromEntries(entries);
+  const packageCount = tracked.reduce((total, entry) => total + entry.count, 0);
+  const result = { manifests, tracking, packageCount };
+  return result;
+};
+
+const trackRepository = (repository: BazelRepository, root: string, name: string) => {
+  const path = repositoryLockfile(repository, root);
+  const dependencies = bazelDependencies(repository);
+  const scope = repositoryScope(repository);
+  const manifest = { path, name, dependencies, scope };
+  const evidence = repositoryTracking(repository, path);
+  const entry = Object.assign({ manifest }, evidence);
+  return entry;
+};
+
+const repositoryScope = (repository: BazelRepository): string => {
+  if (repository.name === DEFAULT_REPOSITORY) return "";
+  const scope = `repository:${repository.name}`;
+  return scope;
+};
+
+const bazelDependencies = (repository: BazelRepository): Record<string, string> => {
+  const { artifacts, boms } = repository;
   const entries = artifacts.map((spec) => [
     coordinateName(spec.coordinate),
     spec.coordinate.version || "*",
   ]);
-  const boms = Object.values(repositories).flatMap((repository) => repository.boms);
   const bomEntries = boms.map((bom) => [bom.name, bom.value]);
   const dependencies = Object.fromEntries(entries.concat(bomEntries));
   return dependencies;
 };
 
-const bazelTracking = (
-  repositories: BazelRepositories,
-  manifest: DependencyManifest,
-  root: string,
-) => {
-  const tracked = Object.values(repositories)
-    .filter((repository) => repository.artifacts.length > 0)
-    .map((repository) => repositoryTracking(repository, root));
-  const evidence = mergeTracking(
-    tracked.map((entry) => entry.tracking),
-    manifest,
-  );
-  const packageCount = tracked.reduce((total, entry) => total + entry.count, 0);
-  const tracking = { [manifest.path]: evidence };
-  const result = { tracking, packageCount };
-  return result;
-};
-
-const repositoryTracking = (repository: BazelRepository, root: string) => {
-  const lockfile = repositoryLockfile(repository, root);
+const repositoryTracking = (repository: BazelRepository, lockfile: string) => {
   const direct = repository.artifacts.map((spec) => coordinateName(spec.coordinate));
   if (!existsSync(lockfile)) {
     const diagnostic: DependencyDiagnostic = { lockfile, reason: "missing-lockfile" };
@@ -420,41 +392,4 @@ const unknownTracking = (
   const dependents = Object.fromEntries(direct.map((name) => [name, [name]]));
   const tracking: TrackedDependencies = { dependents, complete: false, diagnostic };
   return tracking;
-};
-
-const mergeTracking = (
-  entries: TrackedDependencies[],
-  manifest: DependencyManifest,
-): TrackedDependencies => {
-  const empty = Object.keys(manifest.dependencies).length === 0;
-  const dependents = mergeDependents(entries);
-  const complete = !empty && entries.every((entry) => entry.complete);
-  const diagnostic = entries.find((entry) => entry.diagnostic)?.diagnostic;
-  const missing = entries.flatMap((entry) => entry.missingReferences ?? []);
-  const evidence: TrackedDependencies = { dependents, complete };
-  const hasMissing = missing.length > 0;
-  const missingReferences = hasMissing ? missing : undefined;
-  const optional = Object.entries({ missingReferences, diagnostic }).filter(([, value]) => value);
-  const result = Object.assign(evidence, Object.fromEntries(optional));
-  return result;
-};
-
-type DependentEdge = { name: string; parent: string };
-
-const mergeDependents = (entries: TrackedDependencies[]): Record<string, string[]> => {
-  const edges = entries.flatMap((entry) => Object.entries(entry.dependents));
-  const pairs = edges.flatMap(dependentEdges);
-  const grouped = groupBy(pairs, (edge) => edge.name);
-  const entriesByName = Array.from(grouped, ([name, group]) => {
-    const parents = Array.from(new Set(group.map((edge) => edge.parent))).toSorted();
-    const entry = [name, parents] as const;
-    return entry;
-  });
-  const dependents = Object.fromEntries(entriesByName);
-  return dependents;
-};
-
-const dependentEdges = ([name, parents]: [string, string[]]): DependentEdge[] => {
-  const pairs = parents.map((parent): DependentEdge => ({ name, parent }));
-  return pairs;
 };

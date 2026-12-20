@@ -11,7 +11,6 @@ import {
   isWord,
   parseGradleScript,
   readGradleProperties,
-  topLevelStrings,
   trailingBlock,
   type GradleScript,
 } from "./utils";
@@ -25,7 +24,6 @@ type GradleHandler = (context: GradleContext, index: number) => GradleFinding;
 const NO_DECLARATIONS: JavaDeclaration[] = [];
 const NO_DEPENDENCIES: Array<[string, string]> = [];
 const NO_STRINGS: string[] = [];
-const NO_ENTRIES: Array<[string, string]> = [];
 const OVERRIDE: JavaDeclaration["kind"] = "override";
 const CONSTRAINT: JavaDeclaration["kind"] = "constraint";
 const EMPTY_FINDING: GradleFinding = {
@@ -40,40 +38,54 @@ const DEPENDENCY_BLOCKS = new Set(["dependencies", "constraints"]);
 const VARIABLE_KEYWORDS = new Set(["def", "val", "var"]);
 const COORDINATE_NOTATION = /^[^:\s]+:[^:\s]+/;
 
-export const detectGradleProject = (root: string): boolean => {
-  const files = GRADLE_SETTINGS_FILENAMES.concat(GRADLE_BUILD_FILENAMES);
-  const detected = files.some((file) => isRegularFile(resolve(root, file)));
-  return detected;
+const GRADLE_HANDLERS: Record<string, GradleHandler> = {
+  force: forceFinding,
+  platform: platformFinding,
+  enforcedPlatform: platformFinding,
+  substitute: substituteFinding,
 };
 
 export const loadGradleProject = (path: string, root = dirname(path)): JavaProject => {
-  const { files, settings } = gradleBuildFiles(resolve(path));
-  const inherited = readGradlePropertiesFile(resolve(root, "gradle.properties"));
-  const scripts = files.map((file) => readGradleBuild(file, root, inherited));
+  const { files, settings, rootBuild } = gradleBuildFiles(resolve(path), root);
+  const scripts = readGradleScripts(files, root, rootBuild);
   const declarations = scripts.flatMap((script) => script.declarations);
   const manifests = scripts.map((script) => script.manifest);
   const settingsSources = settings ? [javaRelativePath(root, settings)] : [];
   const sources = settingsSources.concat(scripts.map((script) => script.source));
   const packageCount = countGradleLockfiles(files);
   const manager: JavaManager = "gradle";
-  const input = { path, root, manager, declarations, manifests, sources, packageCount };
+  const build = rootBuild ?? path;
+  const input = { path: build, root, manager, declarations, manifests, sources, packageCount };
   const project = createJavaProject(input);
   return project;
 };
 
-const gradleBuildFiles = (selected: string) => {
+const readGradleScripts = (files: string[], root: string, rootBuild?: string) => {
+  const properties = readGradlePropertiesFile(resolve(root, "gradle.properties"), root);
+  const parent = rootBuild ? readGradleBuild(rootBuild, root, properties) : undefined;
+  const inherited = Object.assign({}, properties, parent?.extensions);
+  const scripts = files.map((file) => {
+    const isRoot = parent && file === rootBuild;
+    if (isRoot) return parent;
+    const build = readGradleBuild(file, root, inherited);
+    return build;
+  });
+  return scripts;
+};
+
+const gradleBuildFiles = (selected: string, root: string) => {
   const directory = dirname(selected);
   const selectedSettings = GRADLE_SETTINGS_FILENAMES.includes(basename(selected));
   const rootBuild = selectedSettings ? findGradleFile(directory, GRADLE_BUILD_FILENAMES) : selected;
   const settings = selectedSettings
     ? selected
     : findGradleFile(directory, GRADLE_SETTINGS_FILENAMES);
-  const includes = settings ? readGradleIncludes(settings) : [];
+  const includes = settings ? readGradleIncludes(settings, root) : [];
   const subprojects = includes.flatMap((project) => subprojectBuild(directory, project));
   const roots = rootBuild ? [rootBuild] : [];
   const files = Array.from(new Set(roots.concat(subprojects)));
   if (files.length === 0) throw new Error(`No Gradle build files found for ${selected}`);
-  const result = { files, settings };
+  const result = { files, settings, rootBuild };
   return result;
 };
 
@@ -91,87 +103,79 @@ const findGradleFile = (directory: string, names: readonly string[]): string | u
   return path;
 };
 
-const readGradleIncludes = (path: string): string[] => {
+const readGradleIncludes = (path: string, root: string): string[] => {
+  javaRelativePath(root, path);
   const script = parseGradleScript(readFileSync(path, "utf8"));
   const includes = script.tokens.flatMap((token, index) => {
     if (!isWord(token, "include")) return NO_STRINGS;
-    const { start, end } = callArguments(script, index);
-    const projects = topLevelStrings(script, start, end);
+    const { values: projects } = callArguments(script, index);
     return projects;
   });
   return includes;
 };
 
-const readGradlePropertiesFile = (path: string): Record<string, string> => {
-  const empty: Record<string, string> = {};
-  if (!existsSync(path)) return empty;
-  const properties = readGradleProperties(readFileSync(path, "utf8"));
-  return properties;
-};
-
 const readGradleBuild = (path: string, root: string, inherited: Record<string, string>) => {
-  const script = parseGradleScript(readFileSync(path, "utf8"));
-  const local = readGradlePropertiesFile(resolve(dirname(path), "gradle.properties"));
-  const variables = Object.assign({}, inherited, local, gradleVariables(script));
   const source = javaRelativePath(root, path);
+  const script = parseGradleScript(readFileSync(path, "utf8"));
+  const local = readGradlePropertiesFile(resolve(dirname(path), "gradle.properties"), root);
+  const { extensions, locals } = gradleVariables(script);
+  const variables = Object.assign({}, inherited, local, extensions, locals);
   const context = { script, variables, source };
   const findings = script.tokens.map((_token, index) => gradleFinding(context, index));
   const declarations = findings.flatMap((finding) => finding.declarations);
   const dependencies = Object.fromEntries(findings.flatMap((finding) => finding.dependencies));
   const name = basename(dirname(path));
   const manifest: DependencyManifest = { path, name, dependencies };
-  const result = { declarations, manifest, source };
+  const result = { declarations, manifest, source, extensions };
   return result;
 };
 
-const gradleVariables = (script: GradleScript): Record<string, string> => {
-  const { tokens } = script;
-  const entries = tokens.flatMap((token, index) => {
-    const value = tokens[index + 2];
-    const assigned = isSymbol(tokens[index + 1], "=") && value?.type === "string";
-    const named = assigned && isVariableName(script, index);
-    if (!named) return NO_ENTRIES;
-    const entry: Array<[string, string]> = [[token.value, value.value]];
-    return entry;
-  });
-  const variables = Object.fromEntries(entries);
-  return variables;
+const readGradlePropertiesFile = (path: string, root: string): Record<string, string> => {
+  const empty: Record<string, string> = {};
+  if (!existsSync(path)) return empty;
+  javaRelativePath(root, path);
+  const properties = readGradleProperties(readFileSync(path, "utf8"));
+  return properties;
 };
 
-const isVariableName = (script: GradleScript, index: number): boolean => {
-  const { tokens } = script;
-  const previous = tokens[index - 1]?.value ?? "";
-  const declared = VARIABLE_KEYWORDS.has(previous);
-  const extension = isSymbol(tokens[index - 1], ".") && isWord(tokens[index - 2], "ext");
-  const extBlock = script.blocks[index].at(-1) === "ext";
-  const word = tokens[index].type === "word";
-  const variable = word && (declared || extension || extBlock);
-  return variable;
+const gradleVariables = (script: GradleScript) => {
+  const { tokens, blocks } = script;
+  const locals: Record<string, string> = {};
+  const extensions: Record<string, string> = {};
+  tokens.forEach((token, index) => {
+    const value = tokens[index + 2];
+    const assigned = isSymbol(tokens[index + 1], "=") && value?.type === "string";
+    const named = assigned && token.type === "word";
+    if (!named) return;
+    const declared = VARIABLE_KEYWORDS.has(tokens[index - 1]?.value);
+    const extension = isSymbol(tokens[index - 1], ".") && isWord(tokens[index - 2], "ext");
+    const extBlock = blocks[index].at(-1) === "ext";
+    const shared = extension || extBlock;
+    if (declared) locals[token.value] = value.value;
+    else if (shared) extensions[token.value] = value.value;
+  });
+  const result = { extensions, locals };
+  return result;
 };
 
 const gradleFinding = (context: GradleContext, index: number): GradleFinding => {
   const token = context.script.tokens[index];
   const word = token.type === "word";
-  const handler = word ? GRADLE_HANDLERS[token.value] : undefined;
+  const known = word && Object.hasOwn(GRADLE_HANDLERS, token.value);
+  const handler = known ? GRADLE_HANDLERS[token.value] : undefined;
   const run = handler ?? dependencyFinding;
   const finding = run(context, index);
   return finding;
 };
 
-const declarationFinding = (declarations: JavaDeclaration[]): GradleFinding => {
-  const finding = Object.assign({}, EMPTY_FINDING, { declarations });
-  return finding;
-};
-
-const forceFinding = (context: GradleContext, index: number): GradleFinding => {
+function forceFinding(context: GradleContext, index: number): GradleFinding {
   const { script, variables } = context;
   const qualified = isWord(script.tokens[index - 2], "resolutionStrategy");
   const inStrategy = script.blocks[index].includes("resolutionStrategy");
   const assignment = isSymbol(script.tokens[index + 1], "=");
   const applies = (qualified || inStrategy) && !assignment;
   if (!applies) return EMPTY_FINDING;
-  const { start, end } = callArguments(script, index);
-  const values = topLevelStrings(script, start, end);
+  const { values } = callArguments(script, index, variables);
   const declarations = values.map((notation) => {
     const coordinate = gradleCoordinate(notation, variables);
     const { version: value } = coordinate;
@@ -181,14 +185,14 @@ const forceFinding = (context: GradleContext, index: number): GradleFinding => {
   });
   const finding = declarationFinding(declarations);
   return finding;
-};
+}
 
-const platformFinding = (context: GradleContext, index: number): GradleFinding => {
+function platformFinding(context: GradleContext, index: number): GradleFinding {
   const { script, variables } = context;
   const inDependencies = script.blocks[index].includes("dependencies");
   if (!inDependencies) return EMPTY_FINDING;
-  const { start, end } = callArguments(script, index);
-  const [notation] = topLevelStrings(script, start, end);
+  const { values } = callArguments(script, index, variables);
+  const [notation] = values;
   if (!notation) return EMPTY_FINDING;
   const coordinate = gradleCoordinate(notation, variables);
   const qualifier = PLATFORM_SCOPES[script.tokens[index].value];
@@ -197,17 +201,17 @@ const platformFinding = (context: GradleContext, index: number): GradleFinding =
   const declaration = gradleDeclaration(context, coordinate, record);
   const finding = declarationFinding([declaration]);
   return finding;
-};
+}
 
-const substituteFinding = (context: GradleContext, index: number): GradleFinding => {
+function substituteFinding(context: GradleContext, index: number): GradleFinding {
   const window = context.script.tokens.slice(index, index + 16);
-  const using = window.findIndex((token) => isWord(token, "using") || isWord(token, "with"));
-  if (using < 1) return EMPTY_FINDING;
-  const requested = window.slice(0, using).find((token) => token.type === "string");
-  const replacement = window.slice(using).find((token) => token.type === "string");
+  const separator = window.findIndex((token) => isWord(token, "using") || isWord(token, "with"));
+  if (separator < 1) return EMPTY_FINDING;
+  const requested = window.slice(0, separator).find((token) => token.type === "string");
+  const replacement = window.slice(separator).find((token) => token.type === "string");
   const complete = requested && replacement;
   if (!complete) return EMPTY_FINDING;
-  const project = window.slice(using).some((token) => isWord(token, "project"));
+  const project = window.slice(separator).some((token) => isWord(token, "project"));
   const target = project ? "project" : "module";
   const replacementValue = interpolateGradle(replacement.value, context.variables);
   const value = `${target}:${replacementValue}`;
@@ -215,13 +219,11 @@ const substituteFinding = (context: GradleContext, index: number): GradleFinding
   const declaration = gradleDeclaration(context, coordinate, { kind: "source", value });
   const finding = declarationFinding([declaration]);
   return finding;
-};
+}
 
-const GRADLE_HANDLERS: Record<string, GradleHandler> = {
-  force: forceFinding,
-  platform: platformFinding,
-  enforcedPlatform: platformFinding,
-  substitute: substituteFinding,
+const declarationFinding = (declarations: JavaDeclaration[]): GradleFinding => {
+  const finding = Object.assign({}, EMPTY_FINDING, { declarations });
+  return finding;
 };
 
 const dependencyFinding = (context: GradleContext, index: number): GradleFinding => {
@@ -231,8 +233,8 @@ const dependencyFinding = (context: GradleContext, index: number): GradleFinding
   const word = script.tokens[index].type === "word";
   const candidate = word && statement && DEPENDENCY_BLOCKS.has(block);
   if (!candidate) return EMPTY_FINDING;
-  const { start, end } = callArguments(script, index);
-  const notation = dependencyNotation(script, start, end);
+  const { values, named, end } = callArguments(script, index, context.variables);
+  const notation = dependencyNotation(values, named);
   if (!notation) return EMPTY_FINDING;
   const coordinate = gradleCoordinate(notation, context.variables);
   const strict = strictVersion(context, coordinate, end);
@@ -240,11 +242,9 @@ const dependencyFinding = (context: GradleContext, index: number): GradleFinding
   return finding;
 };
 
-const dependencyNotation = (script: GradleScript, start: number, end: number) => {
-  const strings = topLevelStrings(script, start, end);
-  const coordinate = strings.find((value) => COORDINATE_NOTATION.test(value));
+const dependencyNotation = (values: string[], named: Record<string, string>) => {
+  const coordinate = values.find((value) => COORDINATE_NOTATION.test(value));
   if (coordinate) return coordinate;
-  const named = namedArguments(script, start, end);
   const complete = named.group && named.name;
   if (!complete) return undefined;
   const version = named.version ? `:${named.version}` : "";
@@ -252,28 +252,14 @@ const dependencyNotation = (script: GradleScript, start: number, end: number) =>
   return notation;
 };
 
-const namedArguments = (script: GradleScript, start: number, end: number) => {
-  const tokens = script.tokens.slice(start, end);
-  const entries = tokens.flatMap((token, offset) => {
-    const value = tokens[offset + 2];
-    const named = token.type === "word" && isSymbol(tokens[offset + 1], ":");
-    const literal = named && value?.type === "string";
-    if (!literal) return NO_ENTRIES;
-    const entry: Array<[string, string]> = [[token.value, value.value]];
-    return entry;
-  });
-  const named: Record<string, string> = Object.fromEntries(entries);
-  return named;
-};
-
 const strictVersion = (
   context: GradleContext,
   coordinate: GradleCoordinate,
   argumentsEnd: number,
 ): string | undefined => {
-  const shorthand = coordinate.version.endsWith("!!");
-  if (shorthand) {
-    const version = coordinate.version.slice(0, -2);
+  const separator = coordinate.version.indexOf("!!");
+  if (separator > 0) {
+    const version = coordinate.version.slice(0, separator);
     return version;
   }
   const block = trailingBlock(context.script, argumentsEnd);
@@ -291,8 +277,8 @@ const blockStrictly = (context: GradleContext, start: number, end: number) => {
   const { script } = context;
   const offset = script.tokens.slice(start, end).findIndex((token) => isWord(token, "strictly"));
   if (offset < 0) return undefined;
-  const range = callArguments(script, start + offset);
-  const [value] = topLevelStrings(script, range.start, range.end);
+  const { values } = callArguments(script, start + offset, context.variables);
+  const [value] = values;
   if (value === undefined) return undefined;
   const version = interpolateGradle(value, context.variables);
   return version;
@@ -360,8 +346,8 @@ const gradleDeclaration = (
 };
 
 const countGradleLockfiles = (files: string[]): number => {
-  const locked = files.flatMap(lockedCoordinates);
-  const { size } = new Set(locked);
+  const locked = files.flatMap((file) => lockedCoordinates(file));
+  const size = new Set(locked).size;
   return size;
 };
 

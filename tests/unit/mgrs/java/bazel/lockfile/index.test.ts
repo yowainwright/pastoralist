@@ -8,10 +8,7 @@ import {
   readMavenInstallLock,
 } from "../../../../../../src/mgrs/java/bazel/lockfile/index";
 
-const FIXTURE = resolve(
-  import.meta.dirname,
-  "../../../../../e2e/fixtures/bazel/maven_install.json",
-);
+const FIXTURE = resolve("tests/e2e/fixtures/bazel/maven_install.json");
 
 test("bazel lockfile: reads v2 artifacts and dependency edges", () => {
   const lock = readMavenInstallLock(FIXTURE);
@@ -46,5 +43,7 @@ test("bazel lockfile: rejects unknown formats", () => {
   const path = join(root, "maven_install.json");
   const document = { hello: "world" };
   writeFileSync(path, JSON.stringify(document));
+  assert.throws(() => readMavenInstallLock(path));
+  writeFileSync(path, '{"version":"4","artifacts":{}}');
   assert.throws(() => readMavenInstallLock(path));
 });

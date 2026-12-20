@@ -2,13 +2,13 @@ module(name = "sample", version = "1.0.0")
 
 bazel_dep(name = "rules_jvm_external", version = "6.5")
 
-load("//third_party:versions.bzl", "GUAVA_VERSION")
+GUAVA_VERSION = "33.3.1-jre"
 
 maven = use_extension("@rules_jvm_external//:extensions.bzl", "maven")
 maven.install(
     artifacts = [
         "com.google.guava:guava:" + GUAVA_VERSION,
-        "com.fasterxml.jackson.core:jackson-databind:2.17.2",
+        "com.fasterxml.jackson.core:jackson-databind:2.18.11",
     ],
     boms = ["org.springframework.boot:spring-boot-dependencies:3.3.4"],
     lock_file = "//:maven_install.json",
@@ -18,7 +18,7 @@ maven.artifact(
     artifact = "jackson-core",
     force_version = True,
     group = "com.fasterxml.jackson.core",
-    version = "2.17.2",
+    version = "2.18.11",
 )
 maven.override(
     coordinates = "com.google.code.findbugs:jsr305",

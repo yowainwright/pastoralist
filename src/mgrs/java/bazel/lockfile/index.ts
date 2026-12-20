@@ -16,7 +16,15 @@ export const readMavenInstallLock = (path: string): MavenLock => {
   return lock;
 };
 
+export const lockedName = (id: string): string => {
+  const [group, artifact] = id.split(":");
+  const name = `${group}:${artifact}`;
+  return name;
+};
+
 const readCurrentLock = (document: Record<string, unknown>): MavenLock => {
+  const supported = ["2", "3"].includes(String(document.version));
+  if (!supported) throw new Error("Unsupported maven_install.json version");
   const artifacts = isRecord(document.artifacts) ? document.artifacts : undefined;
   const dependencies = document.dependencies ?? {};
   const valid = artifacts && isRecord(dependencies);
@@ -24,8 +32,7 @@ const readCurrentLock = (document: Record<string, unknown>): MavenLock => {
   const edges = Object.fromEntries(
     Object.entries(dependencies).map(([id, children]) => [id, stringList(children)]),
   );
-  const referenced = Object.values(edges).flat();
-  const known = Object.keys(artifacts).concat(Object.keys(edges), referenced);
+  const known = Object.keys(artifacts).concat(Object.keys(edges));
   const packages = lockPackages(known, edges);
   const { length: count } = Object.keys(artifacts);
   const ids = packageIds(packages);
@@ -44,7 +51,7 @@ const readV1Lock = (tree: unknown): MavenLock => {
       return edge;
     }),
   );
-  const known = Object.keys(edges).concat(Object.values(edges).flat());
+  const known = Object.keys(edges);
   const packages = lockPackages(known, edges);
   const { length: count } = nodes;
   const ids = packageIds(packages);
@@ -71,12 +78,6 @@ const lockPackages = (ids: string[], edges: Record<string, string[]>) => {
   });
   const packages = Object.fromEntries(entries);
   return packages;
-};
-
-export const lockedName = (id: string): string => {
-  const [group, artifact] = id.split(":");
-  const name = `${group}:${artifact}`;
-  return name;
 };
 
 const packageIds = (packages: Record<string, DependencyPackageInstance>) => {

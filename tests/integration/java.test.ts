@@ -146,6 +146,44 @@ test("maven: resolves inherited properties across the reactor", async (t) => {
   assert.deepEqual(Object.keys(entry.dependents), ["core"]);
 });
 
+const writeMavenReactor = (root: string) => {
+  const library = "<groupId>g</groupId><artifactId>a</artifactId>";
+  const dependency = `<dependencies><dependency>${library}</dependency></dependencies>`;
+  const managed = (version: string) =>
+    `<dependencyManagement><dependencies><dependency>${library}<version>${version}</version></dependency></dependencies></dependencyManagement>`;
+  const write = (folder: string, id: string, content: string) => {
+    const directory = join(root, folder);
+    mkdirSync(directory, { recursive: true });
+    const pom = `<project><groupId>g</groupId><artifactId>${id}</artifactId><version>1</version>${content}${dependency}</project>`;
+    writeFileSync(join(directory, "pom.xml"), pom);
+  };
+  const modules =
+    "<modules><module>child</module><module>sibling</module><module>independent</module></modules>";
+  write(".", "root", managed("1") + modules);
+  const child = pomParent("root") + managed("2") + "<modules><module>leaf</module></modules>";
+  write("child", "child", child);
+  write("child/leaf", "leaf", pomParent("child"));
+  write("sibling", "sibling", pomParent("root"));
+  write("independent", "independent", "");
+};
+
+const pomParent = (id: string) =>
+  `<parent><groupId>g</groupId><artifactId>${id}</artifactId><version>1</version></parent>`;
+
+test("maven: each consumer uses the nearest management declaration in its parent chain", async (t) => {
+  writeMavenReactor(TEST_DIR);
+  const result = await runFixture(t, TEST_DIR, { path: "pom.xml" });
+  assert.equal(result.success, true, result.errors.join("\n"));
+  const appendix = readAppendix(join(TEST_DIR, ".pastoralistrc"));
+  const consumers = Object.entries(appendix).map(([key, entry]) => [
+    JSON.parse(key)[3],
+    entry.dependents,
+  ]);
+  const root = { root: "g:a@1", sibling: "g:a@1" };
+  const child = { child: "g:a@2", leaf: "g:a@2" };
+  assert.deepEqual(Object.fromEntries(consumers), { "pom.xml": root, "child/pom.xml": child });
+});
+
 test("gradle: subproject overrides stay with their owner", async (t) => {
   const { root, path, configPath } = copyFixture("gradle");
   const result = await runFixture(t, root, { path });

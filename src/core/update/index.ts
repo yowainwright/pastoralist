@@ -14,6 +14,7 @@ import type {
   WriteResultContext,
 } from "../../types";
 import { logger } from "../../observability";
+import { mavenManagementKey } from "../../mgrs/java/maven/utils";
 import { assertPythonTrackingOptions } from "../../mgrs/py";
 import { pythonDeclarationKey } from "../../mgrs/py/utils";
 import type {
@@ -262,10 +263,7 @@ const buildNativeManifests = (
     const appendix = buildRootAppendix(ctx, ctx.config!, overrides, graph);
     return appendix;
   }
-  const bazel = ctx.options.nativeProject?.manager === "bazel";
-  const selected = bazel
-    ? selectBazelManifests(declaration.scope, manifests)
-    : selectNativeManifests(ctx, declaration, manifests);
+  const selected = selectNativeManifests(ctx, declaration, manifests);
   const built = selected.map((manifest) => buildNativeMember(ctx, manifest, overrides, graph));
   const appendix = built.reduce(mergeNativeAppendix, {});
   return appendix;
@@ -274,13 +272,33 @@ const buildNativeManifests = (
 const selectNativeManifests = (
   ctx: UpdateContext,
   declaration: EcosystemDeclaration,
-  manifests: DependencyManifest[],
+  manifests: NativeManifest[],
+): DependencyManifest[] => {
+  const { manager } = ctx.options.nativeProject!;
+  if (manager === "maven") {
+    const { name, scope, kind, source } = declaration;
+    const key = mavenManagementKey(name, scope, kind);
+    const selected = manifests.filter(({ management }) => management?.[key]?.source === source);
+    return selected;
+  }
+  if (manager === "bazel") {
+    const selected = selectBazelManifests(declaration.scope, manifests);
+    return selected;
+  }
+  const selected = selectWorkspaceManifests(ctx, declaration, manifests);
+  return selected;
+};
+
+const selectWorkspaceManifests = (
+  ctx: UpdateContext,
+  declaration: EcosystemDeclaration,
+  manifests: NativeManifest[],
 ): DependencyManifest[] => {
   const { manager, root = ctx.root } = ctx.options.nativeProject!;
   const source = resolve(root, declaration.source);
   const uvMember = manager === "uv" && declaration.source !== "pyproject.toml";
-  const javaMember = declaration.ecosystem === "Maven" && source !== manifests[0]?.path;
-  const memberSource = uvMember || javaMember;
+  const gradleMember = manager === "gradle" && source !== manifests[0]?.path;
+  const memberSource = uvMember || gradleMember;
   const shadowed = shadowedNativeSources(ctx, declaration, root);
   const selected = manifests.filter(({ path }) => {
     const manifestPath = resolve(path);

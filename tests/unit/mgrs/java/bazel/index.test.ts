@@ -25,7 +25,7 @@ test("bazel: reads bzlmod maven extension tags with local constants", () => {
   const { nativeProject } = project;
   assert.deepEqual(nativeProject.declarations.map(summarize), [
     "pin[] com.google.guava:guava=33.3.1-jre",
-    "pin[] com.fasterxml.jackson.core:jackson-databind=2.18.11",
+    "pin[] com.fasterxml.jackson.core:jackson-databind=2.18.12",
     "override[] com.fasterxml.jackson.core:jackson-core=2.18.11",
     "constraint[] org.springframework.boot:spring-boot-dependencies=3.3.4",
     "source[] com.google.code.findbugs:jsr305=@//third_party:jsr305",

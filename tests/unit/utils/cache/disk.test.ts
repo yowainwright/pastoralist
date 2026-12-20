@@ -1,9 +1,10 @@
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { syncBuiltinESMExports } from "node:module";
 import { randomUUID } from "crypto";
 import { join } from "path";
 import { tmpdir } from "os";
-import { writeFileSync, mkdirSync, existsSync, readdirSync, statSync } from "fs";
+import fs, { writeFileSync, mkdirSync, existsSync, readdirSync, statSync, unlinkSync } from "fs";
 import {
   DiskCache,
   hashLockfile,
@@ -25,6 +26,11 @@ const makeTrimCache = (dir: string) =>
   new DiskCache<number>("test", { dir, ttl: 60000, version: 1, maxEntries: 3 });
 
 const isWindows = process.platform === "win32";
+
+afterEach((t) => {
+  t.mock.restoreAll();
+  syncBuiltinESMExports();
+});
 
 test("DiskCache - set and get returns value", () => {
   const dir = tmpCacheDir();
@@ -68,6 +74,92 @@ test("DiskCache - clear removes all entries", () => {
   cache.clear();
   assert.strictEqual(cache.get("a"), undefined);
   assert.strictEqual(cache.get("b"), undefined);
+});
+
+test("DiskCache - clear tolerates an entry disappearing after listing", (t) => {
+  const dir = tmpCacheDir();
+  const cache = new DiskCache<string>("test", { dir, ttl: 60000, version: 1 });
+  cache.set("key", "value");
+  const entriesDir = join(dir, "test.cache");
+  const readDirectory = fs.readdirSync;
+  t.mock.method(fs, "readdirSync", () => {
+    const files = readDirectory(entriesDir);
+    unlinkSync(join(entriesDir, files[0]));
+    return files;
+  });
+  syncBuiltinESMExports();
+  cache.clear();
+  assert.equal(cache.get("key"), undefined);
+  assert.deepEqual(readDirectory(entriesDir), []);
+});
+
+test("DiskCache - clear permits an in-flight write to finish", (t) => {
+  const dir = tmpCacheDir();
+  const options = { dir, ttl: 60000, version: 1 };
+  const cache = new DiskCache<string>("test", options);
+  const writer = new DiskCache<string>("test", options);
+  cache.set("old", "cached");
+  const completeWrite = fs.renameSync.bind(fs);
+  t.mock.method(fs, "renameSync", (source, destination) => {
+    cache.clear();
+    completeWrite(source, destination);
+  });
+  syncBuiltinESMExports();
+  writer.set("new", "value");
+  const restored = new DiskCache<string>("test", options);
+  assert.equal(restored.get("old"), undefined);
+  assert.equal(restored.get("new"), "value");
+});
+
+test("DiskCache - clear does not reload an unfinished write", () => {
+  const dir = tmpCacheDir();
+  const options = { dir, ttl: 60000, version: 1 };
+  const cache = new DiskCache<string>("test", options);
+  cache.set("key", "value");
+  const entriesDir = join(dir, "test.cache");
+  const [file] = readdirSync(entriesDir);
+  const entry = join(entriesDir, file);
+  const pending = `${entry}.tmp-interrupted`;
+  fs.renameSync(entry, pending);
+  const recent = new Date(Date.now() - 60 * 60 * 1000);
+  fs.utimesSync(pending, recent, recent);
+  cache.clear();
+  assert.equal(existsSync(pending), true);
+  const restored = new DiskCache<string>("test", options);
+  assert.equal(restored.get("key"), undefined);
+});
+
+test("DiskCache - clear removes abandoned temporary files", () => {
+  const dir = tmpCacheDir();
+  const cache = new DiskCache<string>("test", { dir, ttl: 60000, version: 1 });
+  cache.set("key", "value");
+  const entriesDir = join(dir, "test.cache");
+  const [file] = readdirSync(entriesDir);
+  const entry = join(entriesDir, file);
+  const abandoned = `${entry}.tmp-interrupted`;
+  fs.renameSync(entry, abandoned);
+  const old = new Date("2000-01-01T00:00:00Z");
+  fs.utimesSync(abandoned, old, old);
+  cache.clear();
+  assert.equal(existsSync(abandoned), false);
+  assert.equal(cache.get("key"), undefined);
+});
+
+test("DiskCache - clear tolerates a temporary file disappearing after listing", (t) => {
+  const dir = tmpCacheDir();
+  const cache = new DiskCache<string>("test", { dir, ttl: 60000, version: 1 });
+  const entriesDir = join(dir, "test.cache");
+  const pending = join(entriesDir, "entry.json.tmp-interrupted");
+  writeFileSync(pending, "partial write");
+  const readDirectory = fs.readdirSync;
+  t.mock.method(fs, "readdirSync", () => {
+    const files = readDirectory(entriesDir);
+    unlinkSync(pending);
+    return files;
+  });
+  syncBuiltinESMExports();
+  cache.clear();
+  assert.deepEqual(readDirectory(entriesDir), []);
 });
 
 test("DiskCache - persists across instances", () => {

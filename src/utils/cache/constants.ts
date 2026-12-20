@@ -13,6 +13,8 @@ const DAY_MS = 24 * HOUR_MS;
 const SIX_HOURS_MS = 6 * HOUR_MS;
 const THIRTY_DAYS_MS = 30 * DAY_MS;
 
+export const CACHE_TEMP_MAX_AGE_MS = DAY_MS;
+
 export const CACHE_TTLS = {
   REGISTRY: DAY_MS,
   OSV: THIRTY_DAYS_MS,

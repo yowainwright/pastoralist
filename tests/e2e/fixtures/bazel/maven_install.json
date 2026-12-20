@@ -8,7 +8,7 @@
     "com.fasterxml.jackson.core:jackson-core": { "shasums": { "jar": "0" }, "version": "2.18.11" },
     "com.fasterxml.jackson.core:jackson-databind": {
       "shasums": { "jar": "0" },
-      "version": "2.18.11"
+      "version": "2.18.12"
     },
     "com.google.code.findbugs:jsr305": { "shasums": { "jar": "0" }, "version": "3.0.2" },
     "com.google.guava:guava": { "shasums": { "jar": "0" }, "version": "33.3.1-jre" }

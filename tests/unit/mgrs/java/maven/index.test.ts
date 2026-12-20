@@ -15,13 +15,13 @@ test("maven: reads dependencyManagement across the reactor with inherited proper
   const { nativeProject, config } = project;
   assert.equal(nativeProject.manager, "maven");
   assert.deepEqual(nativeProject.declarations.map(summarize), [
-    "override pom.xml com.fasterxml.jackson.core:jackson-databind=2.18.11",
+    "override pom.xml com.fasterxml.jackson.core:jackson-databind=2.18.12",
     "constraint pom.xml org.springframework.boot:spring-boot-dependencies=3.3.4",
     "override core/pom.xml org.yaml:snakeyaml=2.3",
   ]);
   assert.deepEqual(nativeProject.sources, ["pom.xml", "core/pom.xml"]);
   assert.equal(nativeProject.manifests.length, 2);
-  assert.deepEqual(config.overrides, { "com.fasterxml.jackson.core:jackson-databind": "2.18.11" });
+  assert.deepEqual(config.overrides, { "com.fasterxml.jackson.core:jackson-databind": "2.18.12" });
 });
 
 test("maven: scopes profile-managed versions and keeps unresolved properties verbatim", () => {

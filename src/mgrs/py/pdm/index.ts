@@ -63,7 +63,11 @@ const pdmTrackingOverrides = (
 ): Record<string, string> => {
   if (!declarations) return overrides;
   const global = declarations.filter((declaration) => declaration.scope === "");
-  const entries = global.map(({ name, value }) => [name, value]);
+  const entries = global.map(({ name, value }) => {
+    const specifier = value.replace(/^@\s*/, "");
+    const entry = [name, specifier];
+    return entry;
+  });
   const effective = Object.fromEntries(entries);
   return effective;
 };

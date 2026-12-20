@@ -247,8 +247,10 @@ const dependencyNotation = (values: string[], named: Record<string, string>) => 
   if (coordinate) return coordinate;
   const complete = named.group && named.name;
   if (!complete) return undefined;
-  const version = named.version ? `:${named.version}` : "";
-  const notation = `${named.group}:${named.name}${version}`;
+  const version = named.version ?? "";
+  const classifier = named.classifier ? `:${named.classifier}` : "";
+  const extension = named.ext ? `@${named.ext}` : "";
+  const notation = `${named.group}:${named.name}:${version}${classifier}${extension}`;
   return notation;
 };
 

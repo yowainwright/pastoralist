@@ -13,10 +13,15 @@ import { parseXml, xmlChild, xmlChildren, xmlText, type XmlElement } from "./xml
 
 export type PomModule = { path: string; scope: string };
 
-export type PomDocument = PomModule & {
+type PomContext = PomModule & {
   source: string;
   project: XmlElement;
   properties: Record<string, string>;
+};
+
+export type PomDocument = PomContext & {
+  declarations: JavaDeclaration[];
+  management: Record<string, JavaDeclaration>;
 };
 
 type PomDependency = {
@@ -29,32 +34,49 @@ type PomDependency = {
 
 const MAX_INTERPOLATION_DEPTH = 10;
 
-export const readPomDocument = ({ path, scope }: PomModule, root: string): PomDocument => {
+export const readPomDocument = (
+  { path, scope }: PomModule,
+  root: string,
+  depth = 0,
+): PomDocument => {
   const source = javaRelativePath(root, path);
   const project = readPomProject(path);
-  const inherited = parentProperties(path, project, root, 0);
+  const parent = xmlChild(project, "parent");
+  const parentPath = parent && localParentPath(path, parent, root);
+  const ancestor = readParentDocument(parentPath, root, depth);
+  const inherited = ancestor?.properties ?? {};
   const own = pomProperties(project, inherited);
   const properties = Object.assign({}, inherited, own);
-  const document = { path, scope, source, project, properties };
+  const context = { path, scope, source, project, properties };
+  const declarations = pomScopes(context).flatMap((item) => managementDeclarations(item));
+  const local = Object.fromEntries(declarations.map(managementEntry));
+  const management = Object.assign({}, ancestor?.management, local);
+  const document = Object.assign(context, { declarations, management });
   return document;
 };
 
 export const pomDependencies = (document: PomDocument): Record<string, string> => {
-  const managed = managedVersions(document);
   const dependencies = xmlChildren(xmlChild(document.project, "dependencies"), "dependency");
   const entries = dependencies.map((dependency) => {
-    const { name, version } = readPomDependency(dependency, document.properties);
-    const resolved = version ?? managed[name] ?? "*";
-    const entry = [name, resolved] as const;
-    return entry;
+    const entry = readPomDependency(dependency, document.properties);
+    const { name, version, type: packaging, classifier } = entry;
+    const scope = coordinateScope({ packaging, classifier }, document.scope);
+    const key = mavenManagementKey(name, scope, "override");
+    const resolved = version ?? document.management[key]?.value ?? "*";
+    const pair = [name, resolved] as const;
+    return pair;
   });
   const result = Object.fromEntries(entries);
   return result;
 };
 
-export const pomDeclarations = (document: PomDocument): JavaDeclaration[] => {
-  const declarations = pomScopes(document).flatMap((scope) => managementDeclarations(scope));
-  return declarations;
+export const mavenManagementKey = (
+  name: string,
+  scope: string,
+  kind: JavaDeclaration["kind"],
+): string => {
+  const key = JSON.stringify([name, scope, kind]);
+  return key;
 };
 
 export const pomModules = (document: PomDocument): PomModule[] => {
@@ -69,23 +91,18 @@ export const pomIdentity = (document: PomDocument) => {
   return identity;
 };
 
-const parentProperties = (
-  path: string,
-  project: XmlElement,
-  root: string,
-  depth: number,
-): Record<string, string> => {
-  const empty: Record<string, string> = {};
-  const parent = xmlChild(project, "parent");
-  const parentPath = parent && localParentPath(path, parent, root);
-  const tooDeep = depth >= JAVA_MAX_INCLUDE_DEPTH;
-  const unavailable = !parentPath || tooDeep;
-  if (unavailable) return empty;
-  const parentProject = readPomProject(parentPath);
-  const inherited = parentProperties(parentPath, parentProject, root, depth + 1);
-  const own = pomProperties(parentProject, inherited);
-  const properties = Object.assign({}, inherited, own);
-  return properties;
+const managementEntry = (declaration: JavaDeclaration) => {
+  const { name, scope, kind } = declaration;
+  const key = mavenManagementKey(name, scope, kind);
+  const entry = [key, declaration] as const;
+  return entry;
+};
+
+const readParentDocument = (path: string | undefined, root: string, depth: number) => {
+  const unavailable = !path || depth >= JAVA_MAX_INCLUDE_DEPTH;
+  if (unavailable) return undefined;
+  const parent = readPomDocument({ path, scope: "" }, root, depth + 1);
+  return parent;
 };
 
 const localParentPath = (path: string, parent: XmlElement, root: string): string | undefined => {
@@ -167,14 +184,7 @@ const readPomDependency = (dependency: XmlElement, properties: Record<string, st
   return result;
 };
 
-const managedVersions = (document: PomDocument): Record<string, string> => {
-  const declarations = managementDeclarations(document).filter((item) => item.kind === "override");
-  const entries = declarations.map(({ name, value }) => [name, value] as const);
-  const versions = Object.fromEntries(entries);
-  return versions;
-};
-
-const pomScopes = (document: PomDocument): PomDocument[] => {
+const pomScopes = (document: PomContext): PomContext[] => {
   const profiles = xmlChildren(xmlChild(document.project, "profiles"), "profile");
   const scoped = profiles.map((profile) => {
     const id = xmlText(profile, "id") ?? "default";
@@ -187,7 +197,7 @@ const pomScopes = (document: PomDocument): PomDocument[] => {
   return scopes;
 };
 
-const managementDeclarations = (document: PomDocument): JavaDeclaration[] => {
+const managementDeclarations = (document: PomContext): JavaDeclaration[] => {
   const managed = xmlChild(document.project, "dependencyManagement", "dependencies");
   const entries = xmlChildren(managed, "dependency").map((dependency) =>
     readPomDependency(dependency, document.properties),
@@ -197,7 +207,7 @@ const managementDeclarations = (document: PomDocument): JavaDeclaration[] => {
   return declarations;
 };
 
-const managementDeclaration = (document: PomDocument, entry: PomDependency): JavaDeclaration => {
+const managementDeclaration = (document: PomContext, entry: PomDependency): JavaDeclaration => {
   const bom = entry.scope === "import";
   const kind: JavaDeclaration["kind"] = bom ? "constraint" : "override";
   const packaging = bom ? undefined : entry.type;
@@ -209,7 +219,7 @@ const managementDeclaration = (document: PomDocument, entry: PomDependency): Jav
   return declaration;
 };
 
-const scopedModules = (document: PomDocument): PomModule[] => {
+const scopedModules = (document: PomContext): PomModule[] => {
   const modules = xmlChildren(xmlChild(document.project, "modules"), "module");
   const directory = dirname(document.path);
   const paths = modules.map((module) => {

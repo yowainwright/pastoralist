@@ -46,6 +46,25 @@ test("gradle: reads shorthand strict versions and ext variables", () => {
   ]);
 });
 
+test("gradle: named artifacts retain classifier and extension like string coordinates", () => {
+  const root = mkdtempSync(join(tmpdir(), "gradle-"));
+  const path = join(root, "build.gradle");
+  const script = [
+    "def kind = 'tests'",
+    "dependencies {",
+    "  implementation(group: 'g', name: 'a', version: '1', classifier: kind, ext: 'zip') { force = true }",
+    "  implementation(group: 'g', name: 'a', classifier: 'sources') { version { strictly '1' } }",
+    "  implementation('g:a:1:tests@zip') { force = true }",
+    "}",
+  ].join("\n");
+  writeFileSync(path, script);
+  const { config, nativeProject } = loadGradleProject(path);
+  const qualified = "override[packaging=zip; classifier=tests] g:a=1";
+  const records = nativeProject.declarations.map(summarize);
+  assert.deepEqual(records, [qualified, "override[classifier=sources] g:a=1", qualified]);
+  assert.deepEqual(config.overrides, {});
+});
+
 test("gradle: selecting settings and the root build yields the same overrides", () => {
   const settings = loadGradleProject(join(FIXTURE, "settings.gradle.kts"));
   const build = loadGradleProject(join(FIXTURE, "build.gradle.kts"));

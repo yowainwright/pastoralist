@@ -17,7 +17,10 @@ export type NativeDeclaration = EcosystemDeclaration & {
   inputs?: string[];
 };
 
-export type NativeManifest = DependencyManifest & { scope?: string };
+export type NativeManifest = DependencyManifest & {
+  scope?: string;
+  management?: Record<string, JavaDeclaration>;
+};
 
 export type NativeProject = {
   manager: NativeManager;

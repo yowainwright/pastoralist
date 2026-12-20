@@ -8,7 +8,7 @@ maven = use_extension("@rules_jvm_external//:extensions.bzl", "maven")
 maven.install(
     artifacts = [
         "com.google.guava:guava:" + GUAVA_VERSION,
-        "com.fasterxml.jackson.core:jackson-databind:2.18.11",
+        "com.fasterxml.jackson.core:jackson-databind:2.18.12",
     ],
     boms = ["org.springframework.boot:spring-boot-dependencies:3.3.4"],
     lock_file = "//:maven_install.json",

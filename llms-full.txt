@@ -1467,7 +1467,8 @@ The report shows one override and no unused entries. updated is false because th
 > Type: **`string`**
 > Default: auto-detect the project manifest
 
-Select `package.json`, a supported Python manifest, a requirements file, or Conda pins. If the directory contains both
+Select `package.json`, a supported Python manifest, a requirements file, Conda pins, or `pom.xml`.
+Maven requires an explicit path. If the directory contains both
 a JavaScript project and a Python project, pass the path to the one you want to track.
 If uv and PDM both claim the Python manifest, Pastoralist reports an ambiguity before writing.
 
@@ -2254,6 +2255,26 @@ and never imports `setup.py` or scans the active/home environment.
 ```bash
 pastoralist --path pyproject.toml --dry-run # Previews the uv override appendix.
 ```
+
+### Maven
+
+```bash
+pastoralist --path pom.xml --dry-run
+```
+
+Pastoralist reads one standalone Maven 4.0.0 model offline. It resolves local
+properties and records entries from `dependencyManagement` as overrides. Imported
+BOMs (`type=pom`, `scope=import`) are constraints and do not count toward
+`overrideCount`. Direct dependencies match by group, artifact, type and classifier.
+Transitive usage stays unknown. The POM and plugin dependencies stay untouched.
+
+Omit `--dry-run` to save the appendix in the project's JSON config or the file
+selected by `appendixSource`. With no config, Pastoralist creates `.pastoralistrc`
+beside the POM when it finds declarations. Use a separate Maven project directory
+for writes if npm or Python uses the same config directory. Preview still works.
+
+Parent POMs, modules, profiles, unresolved properties, security checks, fixes,
+best-case selection and removal fail before writing.
 
 ## Examples
 

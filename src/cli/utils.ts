@@ -12,7 +12,7 @@ import type { OverrideInfo } from "../dx/types";
 import type { AppendixItem, PastoralistJSON, PastoralistResult } from "../types";
 import { logger as createLogger } from "../observability";
 import { getErrorMessage, pluralSuffix } from "../utils";
-import { pythonDeclarationKey } from "../mgrs/py/utils";
+import { nativeDeclarationKey } from "../mgrs/utils";
 import { SUMMARY_ROW_CONFIG, SUMMARY_COLORS } from "./constants";
 import { normalizeArgv } from "./parser";
 import type { SecurityResultSummary } from "./security/types";
@@ -154,7 +154,7 @@ const getNativeResult = (context: UpdateContext) => {
   if (!project?.declarations) return undefined;
   const manager = project.manager;
   const nativeDeclarations = project.declarations.map((declaration) => {
-    const key = pythonDeclarationKey(manager, declaration);
+    const key = nativeDeclarationKey(manager, declaration);
     const result = Object.assign({}, declaration, { manager, key });
     return result;
   });

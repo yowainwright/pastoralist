@@ -14,10 +14,15 @@ import type {
   WriteResultContext,
 } from "../../types";
 import { logger } from "../../observability";
-import { assertPythonTrackingOptions } from "../../mgrs/py";
-import { pythonDeclarationKey } from "../../mgrs/py/utils";
-import type { NativeDeclaration, PythonDeclaration } from "../../mgrs/py/types";
-import type { NativeProject } from "../../mgrs/types";
+import { mavenDependencyKey } from "../../mgrs/java/maven";
+import { assertNativeTrackingOptions, nativeDeclarationKey } from "../../mgrs/utils";
+import type {
+  EcosystemDeclaration,
+  MavenDeclaration,
+  NativeDeclaration,
+  NativeProject,
+} from "../../mgrs/types";
+import type { PythonDeclaration } from "../../mgrs/py/types";
 import { pick } from "../../utils";
 import {
   clearDependencyGraphCache,
@@ -39,7 +44,9 @@ import {
   resolveOverridesFromSource,
 } from "../overrides";
 import { updateAppendix, constructAppendix } from "../appendix";
+import { UNKNOWN_DEPENDENCY_LABEL } from "../appendix/constants";
 import {
+  buildAppendixItem,
   carryExistingLedgers,
   dropSupersededUnusedDependents,
   mergeAppendixDependents,
@@ -66,7 +73,7 @@ import type {
 } from "./types";
 
 export const update = (options: Options): UpdateContext => {
-  if (options.nativeProject) assertPythonTrackingOptions(options);
+  if (options.nativeProject) assertNativeTrackingOptions(options);
   if (options?.clearCache === true) clearUpdateCaches();
 
   const runtime = createUpdateRuntime(options);
@@ -216,24 +223,51 @@ const stepExtractExistingAppendix = (ctx: UpdateContext): UpdateContext => {
 
 const buildNativeDeclaration = (
   ctx: UpdateContext,
-  declaration: PythonDeclaration,
+  declaration: EcosystemDeclaration,
   graph: RootDependencyContext,
 ): [string, AppendixItem] => {
   const manager = ctx.options.nativeProject!.manager;
-  const key = pythonDeclarationKey(manager, declaration);
+  const key = nativeDeclarationKey(manager, declaration);
   const native = createNativeDeclaration(ctx, declaration, key);
-  const { name, value, ecosystem } = declaration;
-  const overrides = { [name]: value };
-  const built = buildNativeManifests(ctx, overrides, graph, declaration);
-  const entry = Object.values(built)[0] ?? {};
+  const { ecosystem } = declaration;
+  const entry = buildNativeEntry(ctx, declaration, graph);
   const item = Object.assign({}, entry, { ecosystem, native });
   const result: [string, AppendixItem] = [key, item];
   return result;
 };
 
+const buildNativeEntry = (
+  ctx: UpdateContext,
+  declaration: EcosystemDeclaration,
+  graph: RootDependencyContext,
+): AppendixItem => {
+  if (declaration.ecosystem === "Maven") {
+    const entry = buildMavenEntry(ctx, declaration);
+    return entry;
+  }
+  const { name, value } = declaration;
+  const overrides = { [name]: value };
+  const built = buildNativeManifests(ctx, overrides, graph, declaration);
+  const entry = Object.values(built)[0] ?? {};
+  return entry;
+};
+
+const buildMavenEntry = (ctx: UpdateContext, declaration: MavenDeclaration) => {
+  const { name, scope, value, kind } = declaration;
+  const key = mavenDependencyKey(name, scope);
+  const direct = ctx.config?.dependencies?.[key];
+  const managed = kind === "override" && direct !== undefined;
+  const version = direct || value;
+  const description = managed ? `${name}@${version}` : `${name} ${UNKNOWN_DEPENDENCY_LABEL}`;
+  const project = ctx.config?.name ?? "root";
+  const dependents = { [project]: description };
+  const entry = buildAppendixItem(dependents, undefined, undefined, {}, ctx.options.addedDate);
+  return entry;
+};
+
 const createNativeDeclaration = (
   ctx: UpdateContext,
-  declaration: PythonDeclaration,
+  declaration: EcosystemDeclaration,
   key: string,
 ): NativeDeclaration => {
   const { manager, input } = ctx.options.nativeProject!;
@@ -1001,8 +1035,9 @@ const assertNoAppendixCollision = ({ appendix, foreignAppendix, options }: Updat
   if (!collision) return;
   if (!foreignAppendix[collision].ecosystem) {
     const manager = options.nativeProject?.manager ?? "Python";
+    const ecosystem = options.appendixEcosystem ?? "PyPI";
     throw new Error(
-      `Untagged appendix entry ${collision} matches a ${manager} override. Set its ecosystem to "PyPI" if it belongs to ${manager}, or use a separate appendixSource.`,
+      `Untagged appendix entry ${collision} matches a ${manager} override. Set its ecosystem to "${ecosystem}" if it belongs to ${manager}, or use a separate appendixSource.`,
     );
   }
   const owner = foreignAppendix[collision].native ? "native owner" : "ecosystem";

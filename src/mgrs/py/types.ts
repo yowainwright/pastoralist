@@ -11,9 +11,5 @@ export type PythonDeclaration = {
   scope: string;
   ecosystem: "PyPI" | "Conda";
 };
-export type NativeDeclaration = PythonDeclaration & {
-  manager: PythonManager;
-  root?: string;
-  inputs?: string[];
-};
+export type { NativeDeclaration } from "../types";
 export type PythonProject = { config: PastoralistJSON; nativeProject: NativeProject };

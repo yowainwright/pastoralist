@@ -19,12 +19,9 @@ import { CONFIG_FILES, SECURITY_CONFIG_FIELDS, UNSUPPORTED_TYPESCRIPT_CONFIG } f
 import { validateConfig } from "./validation";
 import { isRecord, parsePackageJson } from "../utils";
 import { loadTargetAppendix, resolveAppendixTarget } from "../core/appendix";
-import {
-  assertPythonTrackingOptions,
-  detectPythonManager,
-  resolvePythonInput,
-  loadPythonProject,
-} from "../mgrs/py";
+import { loadMavenProject } from "../mgrs/java/maven";
+import { assertNativeTrackingOptions } from "../mgrs/utils";
+import { detectPythonManager, resolvePythonInput, loadPythonProject } from "../mgrs/py";
 import { isCondaPinFile, isPythonInput, pythonWorkspacePath } from "../mgrs/py/utils";
 import type { NativeProject } from "../mgrs/types";
 
@@ -419,15 +416,43 @@ const assertNativeAppendixTarget = (options: Options, loaded: LoadedConfig): voi
   );
 };
 
+const hasExternalConfig = (root: string): boolean => {
+  const found = CONFIG_FILES.some((name) => existsSync(resolve(root, name)));
+  return found;
+};
+
+const resolveConfigRoot = (path: string, options: Options): string => {
+  const local = options.nativeProject?.root || dirname(resolve(path));
+  const { root } = options;
+  if (!root) return local;
+  if (options.nativeProject?.manager !== "maven") return root;
+  if (hasExternalConfig(root)) return root;
+  return local;
+};
+
+const assertMavenDestination = (root: string, loaded: LoadedConfig, options: Options): void => {
+  if (options.nativeProject?.manager !== "maven") return;
+  const failed = !loaded.source && hasExternalConfig(root);
+  if (failed) throw new Error(`Cannot load Pastoralist config in ${root}`);
+  if (options.dryRun) return;
+  const javascript = existsSync(resolve(root, "package.json"));
+  const occupied = javascript || resolvePythonInput(root);
+  if (!occupied) return;
+  throw new Error(
+    "Maven tracking would share the default npm or Python appendix. Select a separate project directory or use --dry-run.",
+  );
+};
+
 const mergeExternalConfig = async (
   path: string,
   options: Options,
   packageConfig: PastoralistJSON,
   deps: Pick<CliConfigDeps, "loadConfig" | "loadConfigWithSource">,
 ): Promise<MergedExternalConfig> => {
-  const configRoot = options.root || options.nativeProject?.root || dirname(resolve(path));
+  const configRoot = resolveConfigRoot(path, options);
   const loaded = await loadMergedConfig(configRoot, packageConfig, deps);
   assertNativeAppendixTarget(options, loaded);
+  assertMavenDestination(configRoot, loaded, options);
   const pastoralist = createPastoralistField(loaded.config);
   const config = Object.assign({}, packageConfig, pastoralist);
   const { appendixTarget } = loaded;
@@ -501,8 +526,11 @@ const resolveCliManifestPath = (options: Options): string => {
 
 const loadProjectInput = async (path: string, deps: CliConfigDeps, root: string) => {
   const absolute = resolve(path);
-  const native = isPythonInput(absolute);
-  if (native) {
+  if (basename(absolute) === "pom.xml") {
+    const project = loadMavenProject(absolute, root);
+    return project;
+  }
+  if (isPythonInput(absolute)) {
     const placeholder = { name: "root", version: "" };
     const external = await loadMergedConfig(root, placeholder, deps);
     const project = loadPythonProject(resolve(path), external.config?.overrideSource, root);
@@ -561,7 +589,7 @@ export const loadCliConfig = async (
   const context = Object.assign({}, loaded, { manifestConfig: packageConfig, path });
   const merged = mergeOptionsWithConfig(options, rest, context, deps);
   const mergedOptions = Object.assign({}, merged, projectOptions);
-  if (projectOptions.nativeProject) assertPythonTrackingOptions(mergedOptions);
+  if (projectOptions.nativeProject) assertNativeTrackingOptions(mergedOptions);
   const result = Object.assign({}, loaded, { manifestConfig: packageConfig, path, mergedOptions });
   return result;
 };

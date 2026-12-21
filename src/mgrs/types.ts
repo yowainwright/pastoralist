@@ -7,11 +7,27 @@ import type {
   DependencyTracking,
 } from "../core/dep-tracker";
 
+export type NativeManager = PythonManager | "maven";
+export type MavenDeclaration = {
+  name: string;
+  value: string;
+  kind: "override" | "constraint";
+  source: string;
+  scope: string;
+  ecosystem: "Maven";
+};
+export type EcosystemDeclaration = PythonDeclaration | MavenDeclaration;
+export type NativeDeclaration = EcosystemDeclaration & {
+  manager: NativeManager;
+  root?: string;
+  inputs?: string[];
+};
+
 export type NativeProject = {
-  manager: PythonManager;
+  manager: NativeManager;
   tracking: DependencyTracking;
   packageCount: number;
-  declarations?: PythonDeclaration[];
+  declarations?: EcosystemDeclaration[];
   manifests?: DependencyManifest[];
   root?: string;
   sources?: string[];

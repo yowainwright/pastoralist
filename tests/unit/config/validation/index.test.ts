@@ -698,7 +698,7 @@ const resolvedVersionConfig = {
   appendix: resolvedVersionAppendix,
 };
 
-["npm", "PyPI"].forEach((ecosystem) => {
+["npm", "PyPI", "Maven"].forEach((ecosystem) => {
   test(`validateConfig - accepts ${ecosystem} appendix ownership in strict mode`, () => {
     const item = { addedDate: "2026-11-16", ecosystem };
     const appendix = { "pkg@1": item };
@@ -708,6 +708,7 @@ const resolvedVersionConfig = {
       "npm",
       "PyPI",
       "Conda",
+      "Maven",
     ]);
   });
 });
@@ -993,8 +994,8 @@ test("validateConfig - rejects invalid resolvedBy value", () => {
 test("validateConfig - accepts resolvedVersion string in ledger", () => {
   assert.doesNotThrow(() => validateConfig(resolvedVersionConfig));
 });
-const nativeProvenanceConfig = (native: object) => {
-  const item = { addedDate: "2026-01-01", ecosystem: "Conda", native };
+const nativeProvenanceConfig = (native: object, ecosystem = "Conda") => {
+  const item = { addedDate: "2026-01-01", ecosystem, native };
   const appendix = { demo: item };
   const config = { $schema: PASTORALIST_SCHEMA_PATH, appendix };
   return config;
@@ -1003,6 +1004,24 @@ const nativeProvenanceConfig = (native: object) => {
 test("native provenance accepts selecting input paths", () => {
   const config = nativeProvenanceConfig(nativeInputOwnership);
   assert.deepEqual(validateConfig(config), config);
+});
+
+test("native provenance validates the Maven ecosystem and declaration kinds", () => {
+  const native = {
+    manager: "maven",
+    name: "org.example:library",
+    value: "2.1",
+    kind: "override",
+    source: "pom.xml",
+    scope: "",
+    ecosystem: "Maven",
+  };
+  const config = nativeProvenanceConfig(native, "Maven");
+  assert.deepEqual(validateConfig(config), config);
+  const pin = Object.assign({}, native, { kind: "pin" });
+  assert.equal(safeValidateConfig(nativeProvenanceConfig(pin, "Maven")), undefined);
+  const wrong = Object.assign({}, native, { ecosystem: "PyPI" });
+  assert.equal(safeValidateConfig(nativeProvenanceConfig(wrong, "Maven")), undefined);
 });
 
 test("native provenance rejects a non-string project root", () => {
@@ -1037,7 +1056,7 @@ test("native provenance accepts Conda and rejects unknown declaration shapes", (
   assert.equal(safeValidateConfig(nativeProvenanceConfig(extra)), undefined);
 });
 
-["npm", "PyPI", "Conda"].forEach((ecosystem) => {
+["npm", "PyPI", "Conda", "Maven"].forEach((ecosystem) => {
   test(`appendix ecosystem rejects an array containing ${ecosystem}`, () => {
     const values = [ecosystem];
     const item = { ecosystem: values };

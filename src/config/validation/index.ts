@@ -11,6 +11,7 @@ import {
   KEEP_CONSTRAINT_FIELDS,
   LEDGER_BOOLEAN_FIELDS,
   LEDGER_STRING_FIELDS,
+  NATIVE_DECLARATION_ECOSYSTEMS,
   NATIVE_DECLARATION_FIELDS,
   NATIVE_DECLARATION_KINDS,
   NATIVE_DECLARATION_MANAGERS,
@@ -339,7 +340,7 @@ function validateNativeDeclaration(value: unknown): boolean {
   const strings = NATIVE_DECLARATION_FIELDS.every((field) => typeof value[field] === "string");
   const manager = NATIVE_DECLARATION_MANAGERS.has(String(value.manager));
   const kind = NATIVE_DECLARATION_KINDS.has(String(value.kind));
-  const ecosystem = value.ecosystem === "PyPI" || value.ecosystem === "Conda";
+  const ecosystem = NATIVE_DECLARATION_ECOSYSTEMS.has(String(value.ecosystem));
   const ownershipFields: FieldValidation[] = [
     { field: "inputs", validator: isStringArray },
     { field: "root", validator: isString },

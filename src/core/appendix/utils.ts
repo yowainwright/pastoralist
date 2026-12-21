@@ -25,6 +25,7 @@ import {
   NPM_ALIAS_PREFIX,
   NO_DEPENDENTS,
   OVERRIDE_PARENT_SEPARATOR_PATTERN,
+  MAVEN_PACKAGE_NAME_PATTERN,
   PACKAGE_NAME_PATTERN,
   REQUIRED_BY_DEPENDENT_LIMIT,
   LEDGER_CHANGE_FIELDS,
@@ -314,7 +315,9 @@ export const mergeDependents = (
 };
 
 export const isResolvablePackageName = (name: string): boolean => {
-  const isResolvable = PACKAGE_NAME_PATTERN.test(name);
+  const isPackage = PACKAGE_NAME_PATTERN.test(name);
+  const isMavenCoordinate = MAVEN_PACKAGE_NAME_PATTERN.test(name);
+  const isResolvable = isPackage || isMavenCoordinate;
   return isResolvable;
 };
 

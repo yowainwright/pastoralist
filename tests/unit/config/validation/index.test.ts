@@ -698,7 +698,7 @@ const resolvedVersionConfig = {
   appendix: resolvedVersionAppendix,
 };
 
-["npm", "PyPI"].forEach((ecosystem) => {
+["npm", "PyPI", "Maven"].forEach((ecosystem) => {
   test(`validateConfig - accepts ${ecosystem} appendix ownership in strict mode`, () => {
     const item = { addedDate: "2026-11-16", ecosystem };
     const appendix = { "pkg@1": item };
@@ -708,6 +708,7 @@ const resolvedVersionConfig = {
       "npm",
       "PyPI",
       "Conda",
+      "Maven",
     ]);
   });
 });
@@ -1016,6 +1017,24 @@ test("native provenance rejects a non-string project root", () => {
     const native = Object.assign({}, nativeInputOwnership, { inputs });
     const config = nativeProvenanceConfig(native);
     assert.equal(safeValidateConfig(config), undefined);
+  });
+});
+
+["maven", "gradle", "bazel"].forEach((manager) => {
+  test(`native provenance accepts ${manager} Maven declarations`, () => {
+    const native = {
+      manager,
+      name: "com.google.guava:guava",
+      value: "33.3.1-jre",
+      kind: "override",
+      source: "build.file",
+      scope: "",
+      ecosystem: "Maven",
+    };
+    const item = { addedDate: "2026-01-01", ecosystem: "Maven", native };
+    const appendix = { demo: item };
+    const config = { $schema: PASTORALIST_SCHEMA_PATH, appendix };
+    assert.deepEqual(validateConfig(config), config);
   });
 });
 

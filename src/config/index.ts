@@ -26,6 +26,7 @@ import {
   loadPythonProject,
 } from "../mgrs/py";
 import { isCondaPinFile, isPythonInput, pythonWorkspacePath } from "../mgrs/py/utils";
+import { isJavaInput, javaInputRoot, loadJavaProject } from "../mgrs/java";
 import type { NativeProject } from "../mgrs/types";
 
 const configCache = new Map<string, LoadedConfig>();
@@ -501,8 +502,11 @@ const resolveCliManifestPath = (options: Options): string => {
 
 const loadProjectInput = async (path: string, deps: CliConfigDeps, root: string) => {
   const absolute = resolve(path);
-  const native = isPythonInput(absolute);
-  if (native) {
+  if (isJavaInput(absolute)) {
+    const project = loadJavaInput(absolute, root);
+    return project;
+  }
+  if (isPythonInput(absolute)) {
     const placeholder = { name: "root", version: "" };
     const external = await loadMergedConfig(root, placeholder, deps);
     const project = loadPythonProject(resolve(path), external.config?.overrideSource, root);
@@ -517,8 +521,19 @@ const loadProjectInput = async (path: string, deps: CliConfigDeps, root: string)
   return project;
 };
 
+const loadJavaInput = (path: string, root: string) => {
+  const project = loadJavaProject(path, root);
+  const appendixEcosystem = "Maven" as const;
+  const nativeInput = Object.assign({}, project, { appendixEcosystem });
+  return nativeInput;
+};
+
 const nativeInputRoot = (path: string): string => {
   const input = resolve(path);
+  if (isJavaInput(input)) {
+    const root = javaInputRoot(input);
+    return root;
+  }
   const directory = dirname(input);
   const condaPins = isCondaPinFile(input);
   const fallback = condaPins ? dirname(directory) : directory;

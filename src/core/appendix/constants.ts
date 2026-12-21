@@ -1,6 +1,7 @@
 export const OVERRIDE_PARENT_SEPARATOR_PATTERN = /(?<!@)>/;
 
 export const PACKAGE_NAME_PATTERN = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/i;
+export const MAVEN_PACKAGE_NAME_PATTERN = /^[a-z0-9_][a-z0-9-._]*:[a-z0-9_][a-z0-9-._]*$/i;
 
 export const UNUSED_OVERRIDE_LABEL = "(unused override)";
 export const UNKNOWN_DEPENDENCY_LABEL = "(dependency usage unknown)";

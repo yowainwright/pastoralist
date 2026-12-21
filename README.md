@@ -110,6 +110,9 @@ See the [Node.js API reference](https://jeffry.in/pastoralist/docs/api-reference
 | Conda / Mamba / Micromamba | Explicitly selected RC `pinned_packages` or `conda-meta/pinned`                                        |
 | Pixi                       | PyPI dependency overrides in `pixi.toml` or `pyproject.toml`, scoped by environment/platform           |
 | Hatch                      | Environment sources and source inheritance; option overrides remain configuration                      |
+| Maven                      | `dependencyManagement` (including profiles and imported BOMs) across the `pom.xml` reactor             |
+| Gradle                     | `force`, `strictly`/`!!`, `constraints`, `platform`/`enforcedPlatform`, and dependency substitutions   |
+| Bazel (rules_jvm_external) | `maven.install`/`maven.artifact`/`maven.override` tags and `maven_install` in `MODULE.bazel`/WORKSPACE |
 
 Preview Python tracking:
 
@@ -127,6 +130,21 @@ recognized without treating dependencies or lock versions as overrides. Python
 security checks, fixes, best-case selection, and removal remain unsupported.
 The standalone binary includes Python tracking without requiring an installed
 Node.js, Python, or native package manager.
+
+Java tracking requires `--path`. Without it, Pastoralist ignores Java build files
+and uses the existing JavaScript and Python discovery rules.
+
+```sh
+pastoralist --path pom.xml --dry-run
+pastoralist --path build.gradle.kts --dry-run
+pastoralist --path MODULE.bazel --dry-run
+```
+
+Pastoralist records Java declarations in `.pastoralistrc` with the `Maven`
+ecosystem and `group:artifact` names. It leaves build files unchanged.
+Bazel can use `maven_install.json` to identify transitive dependents. Maven and
+Gradle report unknown transitive usage. Java security checks, fixes, best-case
+selection and automatic removal are unsupported.
 
 See the [package-manager reference](https://jeffry.in/pastoralist/docs/api-reference/#other-package-managers) for details.
 

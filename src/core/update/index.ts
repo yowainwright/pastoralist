@@ -14,10 +14,15 @@ import type {
   WriteResultContext,
 } from "../../types";
 import { logger } from "../../observability";
+import { mavenManagementKey } from "../../mgrs/java/maven/utils";
 import { assertPythonTrackingOptions } from "../../mgrs/py";
 import { pythonDeclarationKey } from "../../mgrs/py/utils";
-import type { NativeDeclaration, PythonDeclaration } from "../../mgrs/py/types";
-import type { NativeProject } from "../../mgrs/types";
+import type {
+  EcosystemDeclaration,
+  NativeDeclaration,
+  NativeManifest,
+  NativeProject,
+} from "../../mgrs/types";
 import { pick } from "../../utils";
 import {
   clearDependencyGraphCache,
@@ -64,6 +69,8 @@ import type {
   UpdateRuntime,
   WritableUpdateContext,
 } from "./types";
+
+const JAVA_MANAGERS = new Set(["maven", "gradle", "bazel"]);
 
 export const update = (options: Options): UpdateContext => {
   if (options.nativeProject) assertPythonTrackingOptions(options);
@@ -216,7 +223,7 @@ const stepExtractExistingAppendix = (ctx: UpdateContext): UpdateContext => {
 
 const buildNativeDeclaration = (
   ctx: UpdateContext,
-  declaration: PythonDeclaration,
+  declaration: EcosystemDeclaration,
   graph: RootDependencyContext,
 ): [string, AppendixItem] => {
   const manager = ctx.options.nativeProject!.manager;
@@ -233,7 +240,7 @@ const buildNativeDeclaration = (
 
 const createNativeDeclaration = (
   ctx: UpdateContext,
-  declaration: PythonDeclaration,
+  declaration: EcosystemDeclaration,
   key: string,
 ): NativeDeclaration => {
   const { manager, input } = ctx.options.nativeProject!;
@@ -249,7 +256,7 @@ const buildNativeManifests = (
   ctx: UpdateContext,
   overrides: OverridesType,
   graph: RootDependencyContext,
-  declaration: PythonDeclaration,
+  declaration: EcosystemDeclaration,
 ): Appendix => {
   const manifests = ctx.options.nativeProject?.manifests;
   if (!manifests) {
@@ -264,13 +271,34 @@ const buildNativeManifests = (
 
 const selectNativeManifests = (
   ctx: UpdateContext,
-  declaration: PythonDeclaration,
-  manifests: DependencyManifest[],
+  declaration: EcosystemDeclaration,
+  manifests: NativeManifest[],
 ): DependencyManifest[] => {
-  const root = ctx.options.nativeProject?.root ?? ctx.root;
+  const { manager } = ctx.options.nativeProject!;
+  if (manager === "maven") {
+    const { name, scope, kind, source } = declaration;
+    const key = mavenManagementKey(name, scope, kind);
+    const selected = manifests.filter(({ management }) => management?.[key]?.source === source);
+    return selected;
+  }
+  if (manager === "bazel") {
+    const selected = selectBazelManifests(declaration.scope, manifests);
+    return selected;
+  }
+  const selected = selectWorkspaceManifests(ctx, declaration, manifests);
+  return selected;
+};
+
+const selectWorkspaceManifests = (
+  ctx: UpdateContext,
+  declaration: EcosystemDeclaration,
+  manifests: NativeManifest[],
+): DependencyManifest[] => {
+  const { manager, root = ctx.root } = ctx.options.nativeProject!;
   const source = resolve(root, declaration.source);
-  const memberSource =
-    ctx.options.nativeProject?.manager === "uv" && declaration.source !== "pyproject.toml";
+  const uvMember = manager === "uv" && declaration.source !== "pyproject.toml";
+  const gradleMember = manager === "gradle" && source !== manifests[0]?.path;
+  const memberSource = uvMember || gradleMember;
   const shadowed = shadowedNativeSources(ctx, declaration, root);
   const selected = manifests.filter(({ path }) => {
     const manifestPath = resolve(path);
@@ -282,9 +310,16 @@ const selectNativeManifests = (
   return selected;
 };
 
+const selectBazelManifests = (scope: string, manifests: NativeManifest[]) => {
+  const [first] = scope.split("; ");
+  const repository = first.startsWith("repository:") ? first : "";
+  const selected = manifests.filter((manifest) => manifest.scope === repository);
+  return selected;
+};
+
 const shadowedNativeSources = (
   ctx: UpdateContext,
-  declaration: PythonDeclaration,
+  declaration: EcosystemDeclaration,
   root: string,
 ): Set<string> => {
   const empty = new Set<string>();
@@ -359,7 +394,7 @@ const refreshEcosystemAppendix = (ctx: UpdateContext, fresh: Appendix) => {
 };
 
 const getSharedAppendix = (ctx: UpdateContext, fresh: Appendix) => {
-  const defaultEcosystem = ctx.options.nativeProject ? "PyPI" : "npm";
+  const defaultEcosystem = nativeEcosystem(ctx.options.nativeProject) ?? "npm";
   const ecosystem = ctx.options.appendixEcosystem ?? defaultEcosystem;
   const existing = ctx.config?.pastoralist?.appendix ?? {};
   const legacyUvEntries = getLegacyUvEntries(ctx, fresh);
@@ -1001,14 +1036,24 @@ const assertNoAppendixCollision = ({ appendix, foreignAppendix, options }: Updat
   if (!collision) return;
   if (!foreignAppendix[collision].ecosystem) {
     const manager = options.nativeProject?.manager ?? "Python";
+    const ecosystem = nativeEcosystem(options.nativeProject) ?? "PyPI";
     throw new Error(
-      `Untagged appendix entry ${collision} matches a ${manager} override. Set its ecosystem to "PyPI" if it belongs to ${manager}, or use a separate appendixSource.`,
+      `Untagged appendix entry ${collision} matches a ${manager} override. Set its ecosystem to "${ecosystem}" if it belongs to ${manager}, or use a separate appendixSource.`,
     );
   }
   const owner = foreignAppendix[collision].native ? "native owner" : "ecosystem";
   throw new Error(
     `Appendix key belongs to another ${owner}: ${collision}. Use a separate appendixSource.`,
   );
+};
+
+const nativeEcosystem = (project: NativeProject | undefined): AppendixItem["ecosystem"] => {
+  if (!project) return undefined;
+  const declared = project.declarations?.[0]?.ecosystem;
+  if (declared) return declared;
+  const java = JAVA_MANAGERS.has(project.manager);
+  const ecosystem = java ? "Maven" : "PyPI";
+  return ecosystem;
 };
 
 const stepWriteResult = (ctx: UpdateContext): UpdateContext => {

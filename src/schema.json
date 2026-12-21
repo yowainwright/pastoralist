@@ -292,7 +292,7 @@
       "additionalProperties": false,
       "properties": {
         "ecosystem": {
-          "enum": ["npm", "PyPI", "Conda"]
+          "enum": ["npm", "PyPI", "Conda", "Maven"]
         },
         "native": {
           "type": "object",
@@ -300,7 +300,19 @@
           "required": ["manager", "name", "value", "kind", "source", "scope", "ecosystem"],
           "properties": {
             "manager": {
-              "enum": ["uv", "pdm", "pip", "conda", "pixi", "poetry", "pipenv", "hatch"]
+              "enum": [
+                "uv",
+                "pdm",
+                "pip",
+                "conda",
+                "pixi",
+                "poetry",
+                "pipenv",
+                "hatch",
+                "maven",
+                "gradle",
+                "bazel"
+              ]
             },
             "name": { "type": "string" },
             "value": { "type": "string" },
@@ -309,7 +321,7 @@
             "root": { "type": "string" },
             "inputs": { "$ref": "#/$defs/stringArray" },
             "scope": { "type": "string" },
-            "ecosystem": { "enum": ["PyPI", "Conda"] }
+            "ecosystem": { "enum": ["PyPI", "Conda", "Maven"] }
           }
         },
         "addedDate": {

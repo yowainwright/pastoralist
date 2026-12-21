@@ -18,6 +18,7 @@ import {
   extractPackageNames,
   findUnusedAppendixEntries,
   hasDependenciesMatchingOverrides,
+  isResolvablePackageName,
   isKeepExpired,
   isKeptEntry,
   isNestedOverride,
@@ -1691,4 +1692,11 @@ test("python: declaration kinds survive compact round trips", () => {
   const restored = normalizeAppendix(compact);
   assert.deepEqual(restored.declaration.native, native);
   assert.equal(restored.declaration.ledger?.addedDate, "2026-01-01");
+});
+
+test("isResolvablePackageName accepts npm names and Maven group:artifact coordinates", () => {
+  assert.equal(isResolvablePackageName("@scope/pkg"), true);
+  assert.equal(isResolvablePackageName("com.google.guava:guava"), true);
+  assert.equal(isResolvablePackageName("pkg>child"), false);
+  assert.equal(isResolvablePackageName("g:a:1.0"), false);
 });

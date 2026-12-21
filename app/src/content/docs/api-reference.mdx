@@ -39,10 +39,11 @@ summary mode and does not modify `package.json`.
 ### `pastoralist --path <path>`
 
 > Type: **`string`**
-> Default: auto-detect the project manifest
+> Default: auto-detect a JavaScript or Python project
 
-Select `package.json`, a supported Python manifest, a requirements file, or Conda pins. If the directory contains both
-a JavaScript project and a Python project, pass the path to the one you want to track.
+Select `package.json`, a supported Python manifest, a requirements file, Conda pins, or a Java build file.
+Java tracking always requires `--path`. When both JavaScript and Python projects are present,
+pass the path to the one you want to track.
 If uv and PDM both claim the Python manifest, Pastoralist reports an ambiguity before writing.
 
 Alias: `-p`.
@@ -621,6 +622,38 @@ and never imports `setup.py` or scans the active/home environment.
 ```bash
 pastoralist --path pyproject.toml --dry-run # Previews the uv override appendix.
 ```
+
+### Java tracking
+
+Pass `--path` to select a Java build, even in a Java-only directory. A Java build file
+has no effect on JavaScript or Python discovery. Supported inputs include `pom.xml`,
+`build.gradle(.kts)`, `settings.gradle(.kts)`, `MODULE.bazel`, `WORKSPACE` and `.bzl` files.
+
+```bash
+pastoralist --path pom.xml --dry-run
+pastoralist --path build.gradle.kts --dry-run
+pastoralist --path MODULE.bazel --dry-run
+```
+
+Java records go to `.pastoralistrc` or the configured `appendixSource`. Later npm runs
+that use the same file preserve Java entries and mark npm entries with `"ecosystem": "npm"`.
+
+| Manager                    | Declarations                                                                                                                                                                                                                                                                                                                               |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Maven                      | `dependencyManagement` versions become overrides and `scope=import` BOMs become constraints, including `<profiles>` (scope `profile:<id>`). Properties resolve from the POM and its local parent chain; `<modules>` are followed within the project root.                                                                                  |
+| Gradle                     | Groovy and Kotlin DSL. `resolutionStrategy.force`, `strictly`, `!!` and `force = true` become overrides; `constraints {}`, `platform` and `enforcedPlatform` become constraints; `dependencySubstitution` becomes a source. Reads `gradle.properties`, `ext`, local variables and `settings.gradle` includes.                              |
+| Bazel (rules_jvm_external) | Bzlmod `maven.install`, `maven.artifact`, `maven.amend_artifact` and `maven.override`, and WORKSPACE `maven_install` with `maven.artifact` specs. `force_version` becomes an override, `boms` constraints, `version_conflict_policy = "pinned"` pins and override targets sources. Non-default repositories use scope `repository:<name>`. |
+
+Java declarations use the `Maven` ecosystem and `group:artifact` names. Pastoralist reads top-level
+Starlark declarations, constants, string concatenation and `%` formatting. It follows
+local `load()` and `include()` labels within the workspace and ignores external repositories.
+It skips unused function bodies and reports calls to local macros as unsupported. Bazel reads `maven_install.json` (v1, v2 and v3) to name transitive
+dependents; a missing lockfile is reported as a diagnostic. Maven and Gradle have no
+lockfile dependency graph, so usage stays unknown. Build files are never modified.
+
+Java security checks, fixes, best-case selection and automatic removal fail before
+writes. Gradle version catalogs, remote Maven parents and Bazel module overrides such as
+`single_version_override` are not read.
 
 ## Examples
 

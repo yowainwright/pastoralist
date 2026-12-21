@@ -4,8 +4,12 @@ import { homedir } from "node:os";
 import { parse, TomlError } from "smol-toml";
 import { sync } from "../../utils/glob";
 import { isRecord } from "../../utils";
-import type { Options } from "../../types";
 import type { PythonDeclaration, PythonManager, PythonProject } from "./types";
+
+export {
+  nativeDeclarationKey as pythonDeclarationKey,
+  assertNativeTrackingOptions as assertPythonTrackingOptions,
+} from "../utils";
 
 const PYTHON_DIRECT_REFERENCE = /^((?:\[[^\]]+\])?\s*@\s*)(\S+)([\s\S]*)$/;
 const PYTHON_URLS = /(["'])([a-z][a-z0-9+.-]*):\/\/[^\s<>]*?\1|[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi;
@@ -22,20 +26,6 @@ export const isCondaPinFile = (path: string): boolean => {
   const directory = win32.basename(win32.dirname(path));
   const pinFile = filename === "pinned" && directory === "conda-meta";
   return pinFile;
-};
-
-export const pythonDeclarationKey = (
-  manager: PythonManager,
-  declaration: PythonDeclaration,
-): string => {
-  const { ecosystem, kind, source, scope, name, value } = declaration;
-  const legacyManager = manager === "uv" || manager === "pdm";
-  const legacySource = source === "pyproject.toml" && scope === "";
-  const legacy = legacyManager && legacySource && kind === "override";
-  const legacyKey = `${name}@${value}`;
-  if (legacy) return legacyKey;
-  const key = JSON.stringify([manager, ecosystem, kind, source, scope, name, value]);
-  return key;
 };
 
 export const readPythonToml = (path: string): Record<string, unknown> => {
@@ -70,22 +60,6 @@ export const pythonRequirement = (requirement: string): [string, string] => {
   const specifier = match[2].trim() || "*";
   const entry: [string, string] = [name, specifier];
   return entry;
-};
-
-export const assertPythonTrackingOptions = (options: Options): void => {
-  const bestCaseEnabled = options.bestCase?.enabled === true;
-  const operations = [
-    options.checkSecurity,
-    options.forceSecurityRefactor,
-    options.removeUnused,
-    bestCaseEnabled,
-  ];
-  const unsupported = operations.some(Boolean);
-  if (!unsupported) return;
-  const manager = options.nativeProject?.manager ?? "uv";
-  throw new Error(
-    `${manager} supports override tracking only; security checks, fixes, and removal are not supported yet`,
-  );
 };
 
 export const normalizePythonName = (name: string): string =>

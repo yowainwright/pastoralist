@@ -5,11 +5,17 @@ import type {
   DependencyDiagnosticReporter,
   ResolvedDependencyGraph,
 } from "../core/dep-tracker";
-import type { DependencyGroups, ManifestResolver } from "./types";
+import type {
+  DependencyGroups,
+  EcosystemDeclaration,
+  ManifestResolver,
+  NativeManager,
+} from "./types";
 import { IS_DEBUGGING } from "../constants";
 import { logger } from "../observability";
 import { countBy } from "../utils";
 import type {
+  Options,
   OverrideValue,
   PastoralistJSON,
   SecurityPackage,
@@ -19,6 +25,36 @@ import type { DependencyGraph, OverrideField } from "./types";
 
 const log = logger({ file: "mgrs/utils.ts", isLogging: IS_DEBUGGING });
 const ambiguousParentsByGraph = new WeakMap<DependencyGraph, Record<string, string[]>>();
+
+export const nativeDeclarationKey = (
+  manager: NativeManager,
+  declaration: EcosystemDeclaration,
+): string => {
+  const { ecosystem, kind, source, scope, name, value } = declaration;
+  const legacyManager = manager === "uv" || manager === "pdm";
+  const legacySource = source === "pyproject.toml" && scope === "";
+  const legacy = legacyManager && legacySource && kind === "override";
+  const legacyKey = `${name}@${value}`;
+  if (legacy) return legacyKey;
+  const key = JSON.stringify([manager, ecosystem, kind, source, scope, name, value]);
+  return key;
+};
+
+export const assertNativeTrackingOptions = (options: Options): void => {
+  const bestCaseEnabled = options.bestCase?.enabled === true;
+  const operations = [
+    options.checkSecurity,
+    options.forceSecurityRefactor,
+    options.removeUnused,
+    bestCaseEnabled,
+  ];
+  const unsupported = operations.some(Boolean);
+  if (!unsupported) return;
+  const manager = options.nativeProject?.manager ?? "uv";
+  throw new Error(
+    `${manager} supports override tracking only; security checks, fixes, and removal are not supported yet`,
+  );
+};
 
 export const getDevPackageManager = (config: PastoralistJSON): PackageManagerEngine | undefined => {
   const engines = config.devEngines?.packageManager;

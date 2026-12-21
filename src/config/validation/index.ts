@@ -332,21 +332,32 @@ function isAppendixEcosystem(value: unknown): boolean {
   return valid;
 }
 
+const validNativeKind = (value: Record<string, unknown>): boolean => {
+  if (value.manager !== "maven") {
+    const known = NATIVE_DECLARATION_KINDS.has(String(value.kind));
+    const python = value.ecosystem === "PyPI" || value.ecosystem === "Conda";
+    const valid = known && python;
+    return valid;
+  }
+  const managed = value.kind === "override" || value.kind === "constraint";
+  const valid = managed && value.ecosystem === "Maven";
+  return valid;
+};
+
 function validateNativeDeclaration(value: unknown): boolean {
   if (!isObject(value)) return false;
   const fields = NATIVE_DECLARATION_FIELDS.concat("inputs", "root");
   if (!hasOnlyFields(value, fields)) return false;
   const strings = NATIVE_DECLARATION_FIELDS.every((field) => typeof value[field] === "string");
   const manager = NATIVE_DECLARATION_MANAGERS.has(String(value.manager));
-  const kind = NATIVE_DECLARATION_KINDS.has(String(value.kind));
-  const ecosystem = value.ecosystem === "PyPI" || value.ecosystem === "Conda";
+  const kind = validNativeKind(value);
   const ownershipFields: FieldValidation[] = [
     { field: "inputs", validator: isStringArray },
     { field: "root", validator: isString },
   ];
   const identity = strings && manager && kind;
   const provenance = areFieldsValid(value, ownershipFields);
-  const valid = identity && ecosystem && provenance;
+  const valid = identity && provenance;
   return valid;
 }
 

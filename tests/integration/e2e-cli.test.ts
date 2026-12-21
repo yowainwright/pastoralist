@@ -28,12 +28,13 @@ import { parsePnpmWorkspaceOverrides } from "../../src/core/overrides";
 
 const TEST_DIR = resolve(import.meta.dirname, ".test-e2e-cli");
 const UV_FIXTURE_DIR = resolve(import.meta.dirname, "../e2e/fixtures/uv");
-const unsupportedUvBestCase = { enabled: true };
-const unsupportedUvOperations = [
+const MAVEN_POM = readFileSync(resolve("tests/e2e/fixtures/maven/pom.xml"), "utf8");
+const unsupportedBestCase = { enabled: true };
+const unsupportedTrackingOperations = [
   { removeUnused: true },
   { checkSecurity: true },
   { forceSecurityRefactor: true },
-  { bestCase: unsupportedUvBestCase },
+  { bestCase: unsupportedBestCase },
 ];
 const uvOverrideRequirements = [
   ["urllib3[secure]>=2,<3; python_version >= '3.9'", "[secure]>=2,<3; python_version >= '3.9'"],
@@ -1109,6 +1110,147 @@ const assertCompactUvAppendix = (content: string) => {
   assert.strictEqual(entry.ecosystem, "PyPI");
 };
 
+test("maven: only an explicit pom.xml selects tracking and dry runs leave no ledger", async (t) => {
+  const path = "pom.xml";
+  writeFileSync(join(TEST_DIR, path), MAVEN_POM);
+  const implicit = await runNativeFixture(t, TEST_DIR);
+  assert.equal(implicit.success, false);
+  assert.match(implicit.errors.join("\n"), /package\.json/);
+  const preview = await runNativeFixture(t, TEST_DIR, { path, dryRun: true });
+  assert.equal(preview.success, true, preview.errors.join("\n"));
+  assert.equal(preview.overrideCount, 1);
+  assert.deepEqual(preview.appliedOverrides, { "org.example:library": "2.1" });
+  assert.equal(existsSync(join(TEST_DIR, ".pastoralistrc")), false);
+});
+
+test("maven: tracks managed dependencies and BOMs without changing the POM", async (t) => {
+  const path = "pom.xml";
+  const target = join(TEST_DIR, ".pastoralistrc");
+  writeFileSync(join(TEST_DIR, path), MAVEN_POM);
+  const first = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(first.success, true, first.errors.join("\n"));
+  const saved = readFileSync(target, "utf8");
+  const { appendix } = JSON.parse(saved);
+  const [library, bom] = first.nativeDeclarations!;
+  assert.equal(appendix[library.key].dependents.service, "org.example:library@2.1");
+  assert.equal(appendix[bom.key].native.kind, "constraint");
+  assert.match(appendix[bom.key].dependents.service, /dependency usage unknown/);
+  const second = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(second.success, true, second.errors.join("\n"));
+  assert.equal(readFileSync(target, "utf8"), saved);
+  assert.equal(readFileSync(join(TEST_DIR, path), "utf8"), MAVEN_POM);
+  assert.equal(existsSync(join(TEST_DIR, "package.json")), false);
+});
+
+test("maven: an invalid or unsupported POM preserves an existing ledger", async (t) => {
+  const path = "pom.xml";
+  const target = join(TEST_DIR, ".pastoralistrc");
+  writeFileSync(join(TEST_DIR, path), MAVEN_POM);
+  const tracked = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(tracked.success, true, tracked.errors.join("\n"));
+  const saved = readFileSync(target, "utf8");
+  writeFileSync(join(TEST_DIR, path), MAVEN_POM.replace("</project>", "<modules/></project>"));
+  const result = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(result.success, false);
+  assert.match(result.errors.join("\n"), /modules/);
+  assert.equal(readFileSync(target, "utf8"), saved);
+});
+
+test("maven: direct dependency matching includes type and classifier", async (t) => {
+  const path = "pom.xml";
+  const scope = "<type>test-jar</type><classifier>tests</classifier>";
+  const library = "<artifactId>library</artifactId>";
+  const target = join(TEST_DIR, ".pastoralistrc");
+  writeFileSync(join(TEST_DIR, path), MAVEN_POM.replace(library, library + scope));
+  const first = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(first.success, true, first.errors.join("\n"));
+  const key = first.nativeDeclarations![0].key;
+  const usage = () => JSON.parse(readFileSync(target, "utf8")).appendix[key].dependents.service;
+  assert.match(usage(), /dependency usage unknown/);
+  writeFileSync(join(TEST_DIR, path), MAVEN_POM.replaceAll(library, library + scope));
+  const second = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(second.success, true, second.errors.join("\n"));
+  assert.equal(usage(), "org.example:library@2.1");
+});
+
+test("maven: empty scans create nothing and remove only stale Maven entries", async (t) => {
+  const path = "pom.xml";
+  const target = join(TEST_DIR, ".pastoralistrc");
+  const empty = MAVEN_POM.replace(/<dependencyManagement>[\s\S]*?<\/dependencyManagement>/, "");
+  writeFileSync(join(TEST_DIR, path), empty);
+  const initial = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(initial.success, true, initial.errors.join("\n"));
+  assert.equal(existsSync(target), false);
+  const entry = { ledger: npmLedger };
+  const appendix = { "lodash@4.17.21": entry };
+  writeFileSync(target, JSON.stringify({ appendix }));
+  writeFileSync(join(TEST_DIR, path), MAVEN_POM);
+  const added = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(added.success, true, added.errors.join("\n"));
+  assert.equal(Object.keys(JSON.parse(readFileSync(target, "utf8")).appendix).length, 3);
+  writeFileSync(join(TEST_DIR, path), empty);
+  const cleared = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(cleared.success, true, cleared.errors.join("\n"));
+  assert.deepEqual(JSON.parse(readFileSync(target, "utf8")).appendix, appendix);
+});
+
+test("maven: a nested POM respects its config and a failed load never shadows it", async (t) => {
+  const child = join(TEST_DIR, "service");
+  mkdirSync(child);
+  const path = "service/pom.xml";
+  const source = join(child, "pastoralist.config.cjs");
+  const ledger = join(child, "ledger.json");
+  writeFileSync(join(TEST_DIR, path), MAVEN_POM);
+  writeFileSync(source, 'module.exports = { appendixSource: "ledger.json" };');
+  const first = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(first.success, true, first.errors.join("\n"));
+  const saved = readFileSync(ledger, "utf8");
+  assert.match(saved, /org.example:library@2.1/);
+  writeFileSync(source, 'module.exports = {}; throw new Error("broken config");');
+  const second = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(second.success, false);
+  assert.match(second.errors.join("\n"), /config/);
+  assert.equal(readFileSync(ledger, "utf8"), saved);
+  assert.equal(existsSync(join(child, ".pastoralistrc")), false);
+});
+
+test("maven: preview beside npm or uv leaves the default appendix destination intact", async (t) => {
+  const manifest = createFixture("web", singleOverrideManifest);
+  const uv = createUvFixture();
+  const path = "pom.xml";
+  const verify = async (root: string) => {
+    writeFileSync(join(root, path), MAVEN_POM);
+    const preview = await runNativeFixture(t, root, { path, dryRun: true });
+    assert.equal(preview.success, true, preview.errors.join("\n"));
+    const result = await runNativeFixture(t, root, { path });
+    assert.equal(result.success, false);
+    assert.match(result.errors.join("\n"), /appendix/);
+    assert.equal(existsSync(join(root, ".pastoralistrc")), false);
+  };
+  await verify(dirname(manifest));
+  await verify(uv.root);
+});
+
+test("maven: a neighboring malformed POM leaves npm discovery and writes unchanged", async (t) => {
+  const manifest = createFixture("web", singleOverrideManifest);
+  const root = dirname(manifest);
+  writeFileSync(join(root, "pom.xml"), "<project>");
+  const result = await runNativeFixture(t, root);
+  assert.equal(result.success, true, result.errors.join("\n"));
+  const written = JSON.parse(readFileSync(manifest, "utf8"));
+  assert.ok(written.pastoralist.appendix["lodash@4.17.21"]);
+  assert.equal(existsSync(join(root, ".pastoralistrc")), false);
+});
+
+test("maven: a neighboring malformed POM leaves uv discovery unchanged", async (t) => {
+  const fixture = createUvFixture();
+  writeFileSync(join(fixture.root, "pom.xml"), "<project>");
+  const result = await runNativeFixture(t, fixture.root);
+  assert.equal(result.success, true, result.errors.join("\n"));
+  assert.deepEqual(result.appliedOverrides, { urllib3: "==2.8.0" });
+  assertNativeFilesUnchanged(fixture);
+});
+
 test("uv: tracks native overrides without package.json", async (t) => {
   const fixture = createUvFixture();
   const result = await runNativeFixture(t, fixture.root);
@@ -1381,7 +1523,17 @@ test("uv: mixed ecosystems require explicit manifest selection", async (t) => {
   assert.strictEqual(selected.overrideCount, 1);
 });
 
-unsupportedUvOperations.forEach((options) => {
+unsupportedTrackingOperations.forEach((options) => {
+  test(`maven: rejects unsupported operation ${JSON.stringify(options)} before writes`, async (t) => {
+    const path = "pom.xml";
+    writeFileSync(join(TEST_DIR, path), MAVEN_POM);
+    const settings = Object.assign({ path }, options);
+    const result = await runNativeFixture(t, TEST_DIR, settings);
+    assert.equal(result.success, false);
+    assert.match(result.errors.join("\n"), /tracking only/);
+    assert.equal(existsSync(join(TEST_DIR, ".pastoralistrc")), false);
+  });
+
   test(`uv: rejects unsupported operation ${JSON.stringify(options)} before writes`, async (t) => {
     const fixture = createUvFixture();
     const result = await runNativeFixture(t, fixture.root, options);
@@ -1912,7 +2064,7 @@ pdmLockFailures.forEach(({ name, content, reason }) => {
   });
 });
 
-unsupportedUvOperations.forEach((options) => {
+unsupportedTrackingOperations.forEach((options) => {
   test(`pdm: rejects unsupported operation ${JSON.stringify(options)} before writes`, async (t) => {
     const fixture = createPdmFixture();
     const result = await runNativeFixture(t, fixture.root, options);

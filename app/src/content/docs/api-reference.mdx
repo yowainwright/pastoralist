@@ -629,7 +629,7 @@ pastoralist --path pyproject.toml --dry-run # Previews the uv override appendix.
 pastoralist --path pom.xml --dry-run
 ```
 
-Pastoralist reads one standalone Maven 4.0.0 model offline. It resolves local
+Pastoralist reads the selected Maven model 4.0.0 POM offline. It resolves local
 properties and records entries from `dependencyManagement` as overrides. Imported
 BOMs (`type=pom`, `scope=import`) are constraints and do not count toward
 `overrideCount`. Direct dependencies match by group, artifact, type and classifier.
@@ -640,8 +640,31 @@ selected by `appendixSource`. With no config, Pastoralist creates `.pastoralistr
 beside the POM when it finds declarations. Use a separate Maven project directory
 for writes if npm or Python uses the same config directory. Preview still works.
 
-Parent POMs, modules, profiles, unresolved properties, security checks, fixes,
-best-case selection and removal fail before writing.
+To include a local parent, select a root that contains both POMs.
+
+```bash
+pastoralist --root . --path child/pom.xml --dry-run
+```
+
+The parent defaults to `../pom.xml` relative to the child. An explicit
+`relativePath` can name a file or a directory. Each parent must use `pom`
+packaging and match the declared group, artifact and version. Both POMs can
+use the same version expression, such as `${revision}`. An empty `<relativePath/>`
+disables local lookup. Pastoralist never queries repositories.
+
+Child properties apply to inherited versions. If the parent manages a library
+using `${library.version}` and the child sets that property to `2.2`, the child's
+appendix records `2.2` and identifies the parent as the source.
+
+A direct dependency can use an inherited managed version. Redeclaring the same
+entry in the child's `dependencyManagement` replaces the parent entry. A scope-only
+entry supplies no version override. If a direct dependency needs that missing
+version, tracking stops before writing.
+
+Pastoralist skips module lists in parents. Selecting a project with modules,
+using profiles, or encountering a missing, mismatched, cyclic or out-of-root
+parent stops tracking before any write. Unresolved properties, security checks,
+fixes, best-case selection and removal also fail before writing.
 
 ## Examples
 

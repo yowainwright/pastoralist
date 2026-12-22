@@ -4,6 +4,7 @@
   <groupId>org.example</groupId>
   <artifactId>service</artifactId>
   <version>1.0</version>
+  <packaging>pom</packaging>
   <properties>
     <library.version>2.1</library.version>
   </properties>

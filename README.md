@@ -110,7 +110,7 @@ See the [Node.js API reference](https://jeffry.in/pastoralist/docs/api-reference
 | Conda / Mamba / Micromamba | Explicitly selected RC `pinned_packages` or `conda-meta/pinned`                                        |
 | Pixi                       | PyPI dependency overrides in `pixi.toml` or `pyproject.toml`, scoped by environment/platform           |
 | Hatch                      | Environment sources and source inheritance; option overrides remain configuration                      |
-| Maven                      | Managed dependencies and imported BOMs in an explicitly selected standalone `pom.xml`                  |
+| Maven                      | Managed dependencies and imported BOMs in a selected `pom.xml` and its local parents                   |
 
 Preview Python tracking:
 
@@ -129,9 +129,10 @@ security checks, fixes, best-case selection, and removal remain unsupported.
 The standalone binary includes Python tracking without requiring an installed
 Node.js, Python, or native package manager.
 
-Preview Maven tracking with `pastoralist --path pom.xml --dry-run`. Pastoralist
-reads one model 4.0.0 POM offline and leaves the file unchanged. It skips Maven
-during automatic discovery. Parent POMs, modules and profiles are unsupported.
+Preview Maven tracking with `pastoralist --path pom.xml --dry-run`. To include a
+local parent above the child, run `pastoralist --root . --path child/pom.xml --dry-run`
+from their common root. Pastoralist reads the selected POM and its parents
+offline. Maven still requires an explicit path.
 
 See the [package-manager reference](https://jeffry.in/pastoralist/docs/api-reference/#other-package-managers) for details.
 

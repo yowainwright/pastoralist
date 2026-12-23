@@ -253,11 +253,10 @@ const buildNativeEntry = (
 };
 
 const buildMavenEntry = (ctx: UpdateContext, declaration: MavenDeclaration) => {
-  const { name, scope, value, kind } = declaration;
+  const { name, scope, kind } = declaration;
   const key = mavenDependencyKey(name, scope);
-  const direct = ctx.config?.dependencies?.[key];
-  const managed = kind === "override" && direct !== undefined;
-  const version = direct || value;
+  const version = ctx.config?.dependencies?.[key];
+  const managed = kind === "override" && Boolean(version);
   const description = managed ? `${name}@${version}` : `${name} ${UNKNOWN_DEPENDENCY_LABEL}`;
   const project = ctx.config?.name ?? "root";
   const dependents = { [project]: description };

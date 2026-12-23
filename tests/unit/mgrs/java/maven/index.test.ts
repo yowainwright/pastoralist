@@ -7,6 +7,14 @@ import { loadMavenProject } from "../../../../../src/mgrs/java/maven/index";
 
 const pom = readFileSync(resolve("tests/e2e/fixtures/maven/pom.xml"), "utf8");
 const child = readFileSync(resolve("tests/e2e/fixtures/maven/child/pom.xml"), "utf8");
+const exclusion = "<exclusion><groupId>x</groupId><artifactId>extra</artifactId></exclusion>";
+const versionlessFields = ["<scope>runtime</scope>", `<exclusions>${exclusion}</exclusions>`];
+const pinnedParent = pom
+  .replace("${library.version}", "2")
+  .replace(
+    /<artifactId>library<\/artifactId>\s*<\/dependency>/,
+    "<artifactId>library</artifactId><version>3</version></dependency>",
+  );
 
 const load = (t: TestContext, text: string) => {
   const root = workspace(t);
@@ -42,7 +50,7 @@ test("maven: resolves inherited dependencies and BOMs with the child's propertie
   assert.equal(config.name, "child");
   assert.equal(config.version, "1.0");
   assert.deepEqual(config.overrides, { "org.example:library": "2.2" });
-  assert.deepEqual(config.dependencies, { "org.example:library": "" });
+  assert.deepEqual(config.dependencies, { "org.example:library": "2.2" });
   assert.equal(nativeProject.declarations?.[0].source, "../pom.xml");
   assert.equal(nativeProject.declarations?.[1].kind, "constraint");
 });
@@ -86,11 +94,16 @@ test("maven: the child resolves a shared revision after local parent matching", 
   assert.equal(loadChild(t, local, parent).config.version, "1.1");
 });
 
-test("maven: a scope-only management entry replaces the parent's version", (t) => {
-  const coordinates = "<groupId>org.example</groupId><artifactId>library</artifactId>";
-  const metadata = `<dependency>${coordinates}<scope>runtime</scope></dependency>`;
-  const section = `<dependencyManagement><dependencies>${metadata}</dependencies></dependencyManagement>`;
+const managedLibrary = (group: string, fields: string) => {
+  const coordinates = `<groupId>${group}</groupId><artifactId>library</artifactId>`;
+  const library = `<dependency>${coordinates}${fields}</dependency>`;
+  const section = `<dependencyManagement><dependencies>${library}</dependencies></dependencyManagement>`;
   const content = child.replace("</project>", section + "</project>");
+  return content;
+};
+
+test("maven: a scope-only management entry replaces the parent's identical coordinates", (t) => {
+  const content = managedLibrary("org.example", "<scope>runtime</scope>");
   const parent = pom.split("</dependencyManagement>")[0] + "</dependencyManagement></project>";
   const { config, nativeProject } = loadChild(t, content, parent);
   assert.deepEqual(config.overrides, {});
@@ -99,17 +112,104 @@ test("maven: a scope-only management entry replaces the parent's version", (t) =
   assert.throws(() => loadChild(t, content), /Missing managed version/);
 });
 
-test("maven: a direct dependency with exclusions uses the inherited managed version", (t) => {
-  const coordinates = "<groupId>org.example</groupId><artifactId>library</artifactId>";
-  const exclude =
-    "<exclusion><groupId>org.example</groupId><artifactId>extra</artifactId></exclusion>";
-  const dependency = `<dependency>${coordinates}<exclusions>${exclude}</exclusions></dependency>`;
+test("maven: management matching after interpolation inherits the parent's version and source", (t) => {
+  versionlessFields.forEach((fields) => {
+    const content = managedLibrary("${project.groupId}", fields);
+    const { config, nativeProject } = loadChild(t, content);
+    assert.deepEqual(config.dependencies, { "org.example:library": "2.2" });
+    assert.deepEqual(config.overrides, { "org.example:library": "2.2" });
+    const [library] = nativeProject.declarations!;
+    assert.equal(library.name, "org.example:library");
+    assert.equal(library.source, "../pom.xml");
+  });
+});
+
+test("maven: identical group expressions shadow the parent before interpolation", (t) => {
+  const group = "${project.groupId}";
+  const parent = pom.replace(
+    /<dependency>\s*<groupId>org\.example/,
+    `<dependency><groupId>${group}`,
+  );
+  const content = managedLibrary(group, "<scope>runtime</scope>");
+  assert.throws(() => loadChild(t, content, parent), /Missing managed version/);
+});
+
+test("maven: a child management version wins when coordinates match after interpolation", (t) => {
+  const content = managedLibrary("${project.groupId}", "<version>4.1</version>");
+  const { config, nativeProject } = loadChild(t, content);
+  assert.deepEqual(config.dependencies, { "org.example:library": "4.1" });
+  const library = nativeProject.declarations?.find((item) => item.name === "org.example:library");
+  assert.equal(library?.source, "pom.xml");
+});
+
+const withLibrary = (metadata: string, group = "org.example") => {
+  const coordinates = `<groupId>${group}</groupId><artifactId>library</artifactId>`;
+  const dependency = `<dependency>${coordinates}${metadata}</dependency>`;
   const content = child.replace(
     "</project>",
     `<dependencies>${dependency}</dependencies></project>`,
   );
-  const { config } = loadChild(t, content);
+  return content;
+};
+
+test("maven: direct dependencies with scope or exclusions inherit the managed version", (t) => {
+  versionlessFields.forEach((fields) => {
+    const { config, nativeProject } = loadChild(t, withLibrary(fields));
+    assert.equal(config.dependencies["org.example:library"], "2.2");
+    assert.equal(config.overrides["org.example:library"], "2.2");
+    assert.equal(nativeProject.declarations?.[0].source, "../pom.xml");
+  });
+});
+
+test("maven: redeclaring identical direct coordinates replaces the parent's explicit version", (t) => {
+  const inherited = loadChild(t, child, pinnedParent);
+  assert.equal(inherited.config.dependencies["org.example:library"], "3");
+  versionlessFields.forEach((fields) => {
+    const { config } = loadChild(t, withLibrary(fields), pinnedParent);
+    assert.equal(config.dependencies["org.example:library"], "2");
+  });
+});
+
+test("maven: direct coordinates matching only after interpolation retain the parent version", (t) => {
+  versionlessFields.forEach((fields) => {
+    const local = withLibrary(fields, "${project.groupId}");
+    const { config } = loadChild(t, local, pinnedParent);
+    assert.deepEqual(config.dependencies, { "org.example:library": "3" });
+    assert.deepEqual(config.overrides, { "org.example:library": "2" });
+  });
+});
+
+test("maven: Maven 4 keeps the parent's direct entry when distinct coordinates expand to one key", (t) => {
+  const local = withLibrary("<version>4</version>", "${project.groupId}");
+  const pinned = loadChild(t, local, pinnedParent);
+  assert.equal(pinned.config.dependencies["org.example:library"], "3");
+  const managed = loadChild(t, local);
+  assert.equal(managed.config.dependencies["org.example:library"], "2.2");
+});
+
+test("maven: an explicit child version wins over inherited management", (t) => {
+  const local = withLibrary("<version>3.1</version><scope>runtime</scope>");
+  const { config } = loadChild(t, local);
+  assert.equal(config.dependencies["org.example:library"], "3.1");
   assert.equal(config.overrides["org.example:library"], "2.2");
+});
+
+test("maven: an empty child version cannot use inherited management", (t) => {
+  const local = withLibrary("<version/><scope>runtime</scope>");
+  assert.throws(() => loadChild(t, local), /Empty dependency version for org.example:library/);
+});
+
+test("maven: a classified dependency cannot inherit the default jar version", (t) => {
+  const local = withLibrary("<classifier>tests</classifier>");
+  const { config } = loadChild(t, local);
+  assert.equal(config.dependencies["org.example:library:classifier=tests"], "");
+  assert.equal(config.dependencies["org.example:library"], "2.2");
+});
+
+test("maven: a BOM import never supplies a direct dependency version", (t) => {
+  const local = withLibrary("<type>pom</type>").replace(">library<", ">platform<");
+  const { config } = loadChild(t, local);
+  assert.equal(config.dependencies["org.example:platform:packaging=pom"], "");
 });
 
 test("maven: disabled, unavailable and cyclic parents fail offline", (t) => {
@@ -173,7 +273,7 @@ test("maven: reads only project dependency management and expands local properti
     "<build><plugins><plugin><dependencies><dependency/></dependencies></plugin></plugins></build>";
   const { config, nativeProject } = load(t, changed.replace("</project>", plugin + "</project>"));
   assert.deepEqual(config.overrides, { "org.example:library": "1.0-SNAPSHOT" });
-  assert.deepEqual(config.dependencies, { "org.example:library": "" });
+  assert.deepEqual(config.dependencies, { "org.example:library": "1.0-SNAPSHOT" });
   assert.equal(nativeProject.declarations?.length, 2);
   const bom = nativeProject.declarations?.[1];
   assert.equal(bom?.kind, "constraint");

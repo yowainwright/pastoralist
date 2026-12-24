@@ -1,11 +1,30 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import type { DependencyManifest } from "../../../core/dep-tracker";
+import { countBy } from "../../../utils";
 import type { MavenDeclaration, NativeProject } from "../../types";
+import { nativeDeclarationKey } from "../../utils";
 import { parseXml, xmlChild, xmlText, type XmlElement } from "./xml";
 
 type Properties = Record<string, string>;
 type Pom = { project: XmlElement; source: string };
 type Model = { files: Pom[]; properties: Properties };
+type Member = {
+  path: string;
+  source: string;
+  group: string;
+  name: string;
+  version: string;
+  dependencies: Record<string, string>;
+  declarations: MavenDeclaration[];
+};
+type Reactor = {
+  root: string;
+  directory: string;
+  projects: Map<string, XmlElement>;
+  members: Map<string, Member>;
+  coordinates: Set<string>;
+};
 type DependencyFields = {
   group: string;
   artifact: string;
@@ -23,21 +42,24 @@ type Dependency = {
   source: string;
 };
 
-const MAX_PARENT_DEPTH = 50;
-const UNSUPPORTED = ["modules", "subprojects", "profiles"];
+const MAX_DEPTH = 50;
+const UNSUPPORTED = ["subprojects", "profiles"];
 
 export const loadMavenProject = (path: string, root: string) => {
-  const model = readModel(path, realpathSync(root), []);
-  const { properties } = model;
-  const name = interpolate(properties["project.artifactId"], properties);
-  const version = interpolate(properties["project.version"], properties);
-  const managed = dependencyIndex(model, true);
-  const dependencies = directDependencies(model, managed);
-  const declarations = managedDependencies(managed, dependencies, properties);
+  const boundary = realpathSync(root);
+  const selected = canonicalPom(path, boundary);
+  const directory = dirname(selected);
+  const projects = new Map<string, XmlElement>();
+  const members = new Map<string, Member>();
+  const coordinates = new Set<string>();
+  const reactor = { root: boundary, directory, projects, members, coordinates };
+  visitModule(selected, reactor, []);
+  const modules = Array.from(members.values());
+  const { name, version, dependencies, declarations } = modules[0];
   const global = declarations.filter((item) => item.kind === "override" && !item.scope);
   const overrides = Object.fromEntries(global.map((item) => [item.name, item.value]));
   const config = { name, version, dependencies, overrides };
-  const nativeProject = mavenProject(path, declarations);
+  const nativeProject = mavenProject(path, modules);
   const appendixEcosystem = "Maven" as const;
   const result = { config, nativeProject, appendixEcosystem };
   return result;
@@ -48,52 +70,111 @@ export const mavenDependencyKey = (name: string, scope: string): string => {
   return key;
 };
 
-const readModel = (path: string, root: string, stack: string[]): Model => {
-  const actual = realpathSync(path);
-  const local = relative(root, actual);
-  const escapes = local === ".." || local.startsWith(`..${sep}`);
-  if (escapes) throw new Error("Maven input escapes the selected project root");
+const visitModule = (path: string, reactor: Reactor, stack: string[]): void => {
+  if (stack.includes(path)) throw new Error(`Maven module cycle at ${path}`);
+  if (reactor.members.has(path)) throw new Error(`Duplicate Maven module: ${path}`);
+  if (stack.length > MAX_DEPTH) throw new Error("Maven module chain too deep");
+  const model = readModel(path, reactor, []);
+  const { project, source } = model.files.at(-1)!;
+  const member = mavenMember(model, path, source);
+  const id = `${member.group}:${member.name}:${member.version}`;
+  if (reactor.coordinates.has(id)) throw new Error(`Duplicate Maven project: ${id}`);
+  reactor.coordinates.add(id);
+  reactor.members.set(path, member);
+  const modules = modulePaths(project, path, model.properties);
+  const ancestors = stack.concat(path);
+  modules.forEach((child) => visitModule(canonicalPom(child, reactor.root), reactor, ancestors));
+};
+
+const modulePaths = (project: XmlElement, path: string, properties: Properties) => {
+  const list = xmlChild(project, "modules");
+  const modules = list?.children ?? [];
+  if (list?.text.trim()) throw new Error("Invalid Maven modules list");
+  const invalid = modules.length > 0 && xmlText(project, "packaging") !== "pom";
+  if (invalid) throw new Error("Maven aggregator packaging must be pom");
+  const paths = modules.map((element) => {
+    const malformed = element.name !== "module" || element.children.length > 0;
+    if (malformed) throw new Error("Invalid Maven modules list");
+    const target = interpolate(element.text.trim(), properties);
+    const badPath = !target || isAbsolute(target);
+    if (badPath) throw new Error("Maven module requires a relative path");
+    const candidate = resolve(dirname(path), target);
+    const manifest = localPom(candidate, "module");
+    return manifest;
+  });
+  return paths;
+};
+
+const mavenMember = (model: Model, path: string, source: string): Member => {
+  const { properties } = model;
+  const group = interpolate(properties["project.groupId"], properties);
+  const name = interpolate(properties["project.artifactId"], properties);
+  const version = interpolate(properties["project.version"], properties);
+  const managed = dependencyIndex(model, true);
+  const dependencies = directDependencies(model, managed);
+  const declarations = managedDependencies(managed, dependencies, properties);
+  const member = { path, source, group, name, version, dependencies, declarations };
+  return member;
+};
+
+const readModel = (actual: string, reactor: Reactor, stack: string[]): Model => {
   if (stack.includes(actual)) throw new Error("Maven parent cycle");
-  if (stack.length > MAX_PARENT_DEPTH) throw new Error("Maven parent chain too deep");
-  const project = readProject(actual, stack.length > 0);
+  if (stack.length > MAX_DEPTH) throw new Error("Maven parent chain too deep");
+  const project = reactor.projects.get(actual) ?? readProject(actual);
+  reactor.projects.set(actual, project);
+  const invalidParent = stack.length > 0 && xmlText(project, "packaging") !== "pom";
+  if (invalidParent) throw new Error("Maven parent packaging must be pom");
   const parent = xmlChild(project, "parent");
-  const ancestor = parent && readParent(parent, actual, root, stack.concat(actual));
+  const ancestor = parent && readParent(parent, actual, reactor, stack.concat(actual));
   const properties = projectProperties(project, ancestor?.properties);
-  const source = relative(dirname(stack[0] ?? actual), actual)
-    .split(sep)
-    .join("/");
+  const source = relative(reactor.directory, actual).split(sep).join("/");
   const inherited = ancestor?.files ?? [];
   const files = inherited.concat({ project, source });
   const model = { files, properties };
   return model;
 };
 
-const readProject = (path: string, inherited: boolean) => {
+const readProject = (path: string) => {
+  const filename = String(path);
+  const file = statSync(filename);
+  if (!file.isFile()) throw new Error(`Expected a Maven POM file: ${path}`);
   const project = parseXml(readFileSync(path, "utf8"));
   if (project.name !== "project") throw new Error("Expected a Maven <project>");
   const model = xmlText(project, "modelVersion");
   if (model !== "4.0.0") throw new Error("Only Maven modelVersion 4.0.0 is supported");
-  const features = inherited ? ["profiles", "subprojects"] : UNSUPPORTED;
-  const unsupported = features.find((name) => xmlChild(project, name));
-  if (unsupported) throw new Error(`Single-POM tracking does not support <${unsupported}>`);
-  const invalidParent = inherited && xmlText(project, "packaging") !== "pom";
-  if (invalidParent) throw new Error("Maven parent packaging must be pom");
+  const unsupported = UNSUPPORTED.find((name) => xmlChild(project, name));
+  if (unsupported) throw new Error(`Maven tracking does not support <${unsupported}>`);
   return project;
 };
 
-const readParent = (parent: XmlElement, path: string, root: string, stack: string[]): Model => {
+const readParent = (parent: XmlElement, path: string, reactor: Reactor, stack: string[]): Model => {
   const target = xmlText(parent, "relativePath") ?? "../pom.xml";
   if (!target) throw new Error("Local Maven parent lookup is disabled by relativePath");
   if (isAbsolute(target)) throw new Error("Maven parent relativePath must be relative");
   const candidate = resolve(dirname(path), target);
-  if (!existsSync(candidate)) throw new Error(`Missing local Maven parent: ${target}`);
-  const directory = statSync(candidate).isDirectory();
-  const manifest = directory ? resolve(candidate, "pom.xml") : candidate;
-  const ancestor = readModel(manifest, root, stack);
+  const manifest = localPom(candidate, "parent");
+  const ancestor = readModel(canonicalPom(manifest, reactor.root), reactor, stack);
   const { files } = ancestor;
   const properties = parentProperties(ancestor.properties, parent);
   const model = { files, properties };
   return model;
+};
+
+const localPom = (candidate: string, role: "module" | "parent") => {
+  if (!existsSync(candidate)) throw new Error(`Missing local Maven ${role}: ${candidate}`);
+  const filename = String(candidate);
+  const directory = statSync(filename).isDirectory();
+  const manifest = directory ? resolve(candidate, "pom.xml") : candidate;
+  if (!existsSync(manifest)) throw new Error(`Missing local Maven ${role}: ${manifest}`);
+  return manifest;
+};
+
+const canonicalPom = (path: string, root: string) => {
+  const actual = realpathSync(path);
+  const local = relative(root, actual);
+  const escapes = local === ".." || local.startsWith(`..${sep}`) || isAbsolute(local);
+  if (escapes) throw new Error("Maven input escapes the selected project root");
+  return actual;
 };
 
 const parentProperties = (properties: Properties, parent: XmlElement): Properties => {
@@ -272,21 +353,59 @@ const interpolate = (text: string, properties: Properties, depth = 0): string =>
   return result;
 };
 
-const mavenProject = (path: string, declarations: MavenDeclaration[]): NativeProject => {
+const mavenProject = (path: string, members: Member[]): NativeProject => {
   const root = dirname(path);
   const input = "pom.xml";
-  const sources = [input];
-  const dependents = {};
-  const usage = { dependents, complete: false };
-  const tracking = { [path]: usage };
+  const sources = members.map((member) => member.source);
+  const manifests = mavenManifests(members);
+  const { declarations, declarationOwners } = reactorDeclarations(members, manifests);
+  const tracking = Object.fromEntries(members.map(incompleteTracking));
   const project: NativeProject = {
     manager: "maven",
     root,
     input,
     declarations,
+    declarationOwners,
+    manifests,
     sources,
     tracking,
     packageCount: 0,
   };
   return project;
+};
+
+const mavenManifests = (members: Member[]): DependencyManifest[] => {
+  const counts = countBy(members, (member) => member.name);
+  const manifests = members.map(({ name, path, source, dependencies }) => {
+    const unique = counts.get(name) === 1;
+    const owner = unique ? name : source;
+    const manifest = { path, name: owner, dependencies };
+    return manifest;
+  });
+  return manifests;
+};
+
+const reactorDeclarations = (members: Member[], manifests: DependencyManifest[]) => {
+  const unique = new Map<string, MavenDeclaration>();
+  const declarationOwners = new Map<string, Set<DependencyManifest>>();
+  const collect = (member: Member, index: number) => {
+    member.declarations.forEach((declaration) => {
+      const key = nativeDeclarationKey("maven", declaration);
+      unique.set(key, declaration);
+      const owners = declarationOwners.get(key) ?? new Set<DependencyManifest>();
+      owners.add(manifests[index]);
+      declarationOwners.set(key, owners);
+    });
+  };
+  members.forEach(collect);
+  const declarations = Array.from(unique.values());
+  const result = { declarations, declarationOwners };
+  return result;
+};
+
+const incompleteTracking = (member: Member) => {
+  const dependents = {};
+  const usage = { dependents, complete: false };
+  const entry = [member.path, usage] as const;
+  return entry;
 };

@@ -253,15 +253,34 @@ const buildNativeEntry = (
 };
 
 const buildMavenEntry = (ctx: UpdateContext, declaration: MavenDeclaration) => {
-  const { name, scope, kind } = declaration;
-  const key = mavenDependencyKey(name, scope);
-  const version = ctx.config?.dependencies?.[key];
-  const managed = kind === "override" && Boolean(version);
-  const description = managed ? `${name}@${version}` : `${name} ${UNKNOWN_DEPENDENCY_LABEL}`;
-  const project = ctx.config?.name ?? "root";
-  const dependents = { [project]: description };
+  const id = nativeDeclarationKey("maven", declaration);
+  const owners = ctx.options.nativeProject?.declarationOwners?.get(id);
+  const name = ctx.config?.name ?? "root";
+  const dependencies = ctx.config?.dependencies ?? {};
+  const manifests = owners ? Array.from(owners) : [{ name, dependencies }];
+  const dependents = mavenDependents(declaration, manifests);
   const entry = buildAppendixItem(dependents, undefined, undefined, {}, ctx.options.addedDate);
   return entry;
+};
+
+const mavenDependents = (
+  declaration: MavenDeclaration,
+  manifests: Pick<DependencyManifest, "name" | "dependencies">[],
+) => {
+  const { name, scope, kind } = declaration;
+  const key = mavenDependencyKey(name, scope);
+  const direct = manifests.filter((owner) => kind === "override" && owner.dependencies[key]);
+  const selected = direct.length ? direct : manifests;
+  const entries = selected.map((owner) => {
+    const version = owner.dependencies[key];
+    const description = direct.length
+      ? `${name}@${version}`
+      : `${name} ${UNKNOWN_DEPENDENCY_LABEL}`;
+    const entry = [owner.name ?? "root", description] as const;
+    return entry;
+  });
+  const dependents = Object.fromEntries(entries);
+  return dependents;
 };
 
 const createNativeDeclaration = (

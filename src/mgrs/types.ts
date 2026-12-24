@@ -29,6 +29,7 @@ export type NativeProject = {
   packageCount: number;
   declarations?: EcosystemDeclaration[];
   manifests?: DependencyManifest[];
+  declarationOwners?: ReadonlyMap<string, ReadonlySet<DependencyManifest>>;
   root?: string;
   sources?: string[];
   input?: string;

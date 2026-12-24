@@ -29,6 +29,7 @@ import { parsePnpmWorkspaceOverrides } from "../../src/core/overrides";
 const TEST_DIR = resolve(import.meta.dirname, ".test-e2e-cli");
 const UV_FIXTURE_DIR = resolve(import.meta.dirname, "../e2e/fixtures/uv");
 const MAVEN_POM = readFileSync(resolve("tests/e2e/fixtures/maven/pom.xml"), "utf8");
+const MAVEN_CHILD = readFileSync(resolve("tests/e2e/fixtures/maven/child/pom.xml"), "utf8");
 const unsupportedBestCase = { enabled: true };
 const unsupportedTrackingOperations = [
   { removeUnused: true },
@@ -1140,6 +1141,52 @@ test("maven: tracks managed dependencies and BOMs without changing the POM", asy
   assert.equal(readFileSync(target, "utf8"), saved);
   assert.equal(readFileSync(join(TEST_DIR, path), "utf8"), MAVEN_POM);
   assert.equal(existsSync(join(TEST_DIR, "package.json")), false);
+});
+
+const createMavenChild = () => {
+  const path = "child/pom.xml";
+  const directory = join(TEST_DIR, "child");
+  const target = join(directory, ".pastoralistrc");
+  const parent = join(TEST_DIR, "pom.xml");
+  mkdirSync(directory);
+  writeFileSync(parent, MAVEN_POM);
+  writeFileSync(join(TEST_DIR, path), MAVEN_CHILD);
+  const fixture = { path, target, parent };
+  return fixture;
+};
+
+test("maven: attributes inherited declarations to the selected child and preserves both POMs", async (t) => {
+  const { path, target, parent } = createMavenChild();
+  const result = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(result.success, true, result.errors.join("\n"));
+  assert.deepEqual(result.appliedOverrides, { "org.example:library": "2.2" });
+  const saved = readFileSync(target, "utf8");
+  const [library] = result.nativeDeclarations!;
+  const entry = JSON.parse(saved).appendix[library.key];
+  assert.equal(entry.native.source, "../pom.xml");
+  assert.deepEqual(entry.dependents, { child: "org.example:library@2.2" });
+  assert.equal(readFileSync(parent, "utf8"), MAVEN_POM);
+  assert.equal(readFileSync(join(TEST_DIR, path), "utf8"), MAVEN_CHILD);
+  assert.equal(existsSync(join(TEST_DIR, ".pastoralistrc")), false);
+  writeFileSync(parent, MAVEN_POM.replace(">1.0<", ">1.1<"));
+  const failed = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(failed.success, false);
+  assert.match(failed.errors.join("\n"), /parent version/);
+  assert.equal(readFileSync(target, "utf8"), saved);
+});
+
+test("maven: removing a parent clears its stale declarations on refresh", async (t) => {
+  const { path, target } = createMavenChild();
+  const result = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(result.success, true, result.errors.join("\n"));
+  const standalone = MAVEN_POM.replace(
+    /<dependencyManagement>[\s\S]*?<\/dependencyManagement>/,
+    "",
+  );
+  writeFileSync(join(TEST_DIR, path), standalone);
+  const refreshed = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(refreshed.success, true, refreshed.errors.join("\n"));
+  assert.equal(JSON.parse(readFileSync(target, "utf8")).appendix, undefined);
 });
 
 test("maven: an invalid or unsupported POM preserves an existing ledger", async (t) => {

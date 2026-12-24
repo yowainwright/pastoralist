@@ -160,6 +160,18 @@ test_native_tracking() {
   printf '[PASS] binary %s tracking without external runtimes\n' "$manager"
 }
 
+test_maven_parent_tracking() {
+  project="$temp_dir/maven-parent"
+  mkdir -p "$project/child"
+  cp tests/e2e/fixtures/maven/pom.xml "$project/"
+  cp tests/e2e/fixtures/maven/child/pom.xml "$project/child/"
+  run_binary --root "$project" --path child/pom.xml --outputFormat json >"$temp_dir/maven-parent.json"
+  grep -Fq '"success":true' "$temp_dir/maven-parent.json" || fail "binary Maven parent tracking"
+  grep -Fq 'org.example:library@2.2' "$project/child/.pastoralistrc" || fail "binary Maven child override"
+  [ ! -e "$project/.pastoralistrc" ] || fail "binary Maven parent ledger changed"
+  printf '[PASS] binary Maven parent inheritance\n'
+}
+
 test_yarn_tracking() {
   yarn_project="$temp_dir/yarn"
   mkdir -p "$yarn_project"
@@ -193,6 +205,7 @@ main() {
   test_native_tracking pipenv Pipfile 0
   test_native_tracking maven pom.xml 1
   grep -Fq 'org.example:library@2.1' "$temp_dir/maven/.pastoralistrc" || fail "binary Maven dependency tracking"
+  test_maven_parent_tracking
   test_yarn_tracking
 }
 

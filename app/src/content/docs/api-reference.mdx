@@ -629,7 +629,7 @@ pastoralist --path pyproject.toml --dry-run # Previews the uv override appendix.
 pastoralist --path pom.xml --dry-run
 ```
 
-Pastoralist reads one standalone Maven 4.0.0 model offline. It resolves local
+Pastoralist reads the selected Maven model 4.0.0 POM offline. It resolves local
 properties and records entries from `dependencyManagement` as overrides. Imported
 BOMs (`type=pom`, `scope=import`) are constraints and do not count toward
 `overrideCount`. Direct dependencies match by group, artifact, type and classifier.
@@ -640,8 +640,42 @@ selected by `appendixSource`. With no config, Pastoralist creates `.pastoralistr
 beside the POM when it finds declarations. Use a separate Maven project directory
 for writes if npm or Python uses the same config directory. Preview still works.
 
-Parent POMs, modules, profiles, unresolved properties, security checks, fixes,
-best-case selection and removal fail before writing.
+To include a local parent, select a root that contains both POMs.
+
+```bash
+pastoralist --root . --path child/pom.xml --dry-run
+```
+
+The parent defaults to `../pom.xml` relative to the child. An explicit
+`relativePath` can name a file or a directory. Each parent must use `pom`
+packaging and match the declared group, artifact and version. Both POMs can
+use the same version expression, such as `${revision}`. An empty `<relativePath/>`
+disables local lookup. Pastoralist never queries repositories.
+
+Child properties apply to inherited versions. If the parent manages a library
+using `${library.version}` and the child sets that property to `2.2`, the child's
+appendix records `2.2` and identifies the parent as the source.
+
+Maven compares group, artifact, type and classifier before expanding properties.
+Within `dependencies` or `dependencyManagement`, a child entry with identical
+coordinates replaces the parent entry. If the parent manages version `2` and
+directly uses `3`, a child that repeats the direct dependency with only a scope
+or exclusions uses `2`. A child that leaves the dependency alone inherits `3`.
+
+Coordinates can also match only after property expansion. For example, the
+parent might use `org.example` and the child `${project.groupId}`. For direct
+dependencies in this case, Pastoralist follows Maven 4 and keeps the parent's
+entry, using its explicit version or falling back to dependency management.
+Maven 3 can retain both entries or reject a versionless child entry.
+
+In `dependencyManagement`, entries that match after expansion can supply a
+missing version from the parent. Tracking stops before writing if a direct
+dependency relies on a managed entry that still lacks a version.
+
+Pastoralist skips module lists in parents. Selecting a project with modules,
+using profiles, or encountering a missing, mismatched, cyclic or out-of-root
+parent stops tracking before any write. Unresolved properties, security checks,
+fixes, best-case selection and removal also fail before writing.
 
 ## Examples
 

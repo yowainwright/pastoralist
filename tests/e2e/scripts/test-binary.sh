@@ -160,6 +160,13 @@ test_native_tracking() {
   printf '[PASS] binary %s tracking without external runtimes\n' "$manager"
 }
 
+test_maven_tracking() {
+  test_native_tracking maven pom.xml 1
+  grep -Fq 'org.example:library@2.1' "$temp_dir/maven/.pastoralistrc" || fail "binary Maven dependency tracking"
+  test_maven_parent_tracking
+  test_maven_module_tracking
+}
+
 test_maven_parent_tracking() {
   project="$temp_dir/maven-parent"
   mkdir -p "$project/child"
@@ -170,6 +177,19 @@ test_maven_parent_tracking() {
   grep -Fq 'org.example:library@2.2' "$project/child/.pastoralistrc" || fail "binary Maven child override"
   [ ! -e "$project/.pastoralistrc" ] || fail "binary Maven parent ledger changed"
   printf '[PASS] binary Maven parent inheritance\n'
+}
+
+test_maven_module_tracking() {
+  reactor="$temp_dir/maven-modules"
+  mkdir -p "$reactor/child"
+  sed 's|</project>|<modules><module>child</module></modules></project>|' tests/e2e/fixtures/maven/pom.xml >"$reactor/pom.xml"
+  cp tests/e2e/fixtures/maven/child/pom.xml "$reactor/child/"
+  run_binary --root "$reactor" --path pom.xml --outputFormat json >"$temp_dir/maven-modules.json"
+  grep -Fq '"overrideCount":2' "$temp_dir/maven-modules.json" || fail "binary Maven module count"
+  grep -Fq 'org.example:library@2.1' "$reactor/.pastoralistrc" || fail "binary Maven root version"
+  grep -Fq 'org.example:library@2.2' "$reactor/.pastoralistrc" || fail "binary Maven module version"
+  [ ! -e "$reactor/child/.pastoralistrc" ] || fail "binary Maven created a module ledger"
+  printf '[PASS] binary Maven module tracking\n'
 }
 
 test_yarn_tracking() {
@@ -203,9 +223,7 @@ main() {
   test_native_tracking hatch hatch.toml 0
   test_native_tracking poetry pyproject.toml 0
   test_native_tracking pipenv Pipfile 0
-  test_native_tracking maven pom.xml 1
-  grep -Fq 'org.example:library@2.1' "$temp_dir/maven/.pastoralistrc" || fail "binary Maven dependency tracking"
-  test_maven_parent_tracking
+  test_maven_tracking
   test_yarn_tracking
 }
 

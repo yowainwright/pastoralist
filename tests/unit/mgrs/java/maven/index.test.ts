@@ -257,6 +257,79 @@ test("maven: a parent chain keeps version expressions until the selected child i
   assert.equal(config.overrides["org.example:library"], "1.0-leaf");
 });
 
+const withModules = (project: string, ...paths: string[]) => {
+  const modules = paths.map((path) => `<module>${path}</module>`).join("");
+  const content = project.replace("</project>", `<modules>${modules}</modules></project>`);
+  return content;
+};
+
+test("maven: nested modules resolve from their own POM and use only declared parents", (t) => {
+  const root = workspace(t);
+  const path = join(root, "pom.xml");
+  const base = pom.replace("<properties>", "<properties><part>middle</part>");
+  const middle = child.replace("</project>", "<packaging>pom</packaging></project>");
+  const leaf = pom.replace(">service<", ">leaf<").replace("2.1", "4.2");
+  mkdirSync(join(root, "middle/leaf"), { recursive: true });
+  writeFileSync(path, withModules(base, "${part}"));
+  writeFileSync(join(root, "middle/pom.xml"), withModules(middle, "leaf/pom.xml"));
+  writeFileSync(join(root, "middle/leaf/pom.xml"), leaf);
+  const { nativeProject } = loadMavenProject(path, root);
+  assert.deepEqual(nativeProject.sources, ["pom.xml", "middle/pom.xml", "middle/leaf/pom.xml"]);
+  const overrides = nativeProject.declarations!.filter((entry) => entry.kind === "override");
+  const versions = overrides.map(({ source, value }) => [source, value]);
+  assert.deepEqual(versions, [
+    ["pom.xml", "2.1"],
+    ["pom.xml", "2.2"],
+    ["middle/leaf/pom.xml", "4.2"],
+  ]);
+});
+
+test("maven: module traversal rejects cycles and duplicate physical POMs", (t) => {
+  const root = workspace(t);
+  const path = join(root, "pom.xml");
+  const nested = pom.replace(">service<", ">part<");
+  mkdirSync(join(root, "part"));
+  writeFileSync(path, withModules(pom, "part"));
+  writeFileSync(join(root, "part/pom.xml"), withModules(nested, ".."));
+  assert.throws(() => loadMavenProject(path, root), /module cycle/);
+  writeFileSync(join(root, "part/pom.xml"), nested);
+  writeFileSync(path, withModules(pom, "part", "./part/pom.xml"));
+  assert.throws(() => loadMavenProject(path, root), /Duplicate Maven module/);
+});
+
+test("maven: module traversal rejects duplicate project coordinates", (t) => {
+  const root = workspace(t);
+  const path = join(root, "pom.xml");
+  mkdirSync(join(root, "other"));
+  writeFileSync(path, withModules(pom, "other"));
+  writeFileSync(join(root, "other/pom.xml"), pom);
+  assert.throws(() => loadMavenProject(path, root), /Duplicate Maven project/);
+});
+
+test("maven: parent paths and module symlinks cannot escape the root", (t) => {
+  const base = workspace(t);
+  const root = join(base, "selected");
+  const path = join(root, "pom.xml");
+  mkdirSync(root);
+  writeFileSync(join(base, "pom.xml"), pom);
+  symlinkSync(base, join(root, "linked"), "dir");
+  ["..", "linked"].forEach((target) => {
+    writeFileSync(path, withModules(pom, target));
+    assert.throws(() => loadMavenProject(path, root), /escapes/);
+  });
+});
+
+test("maven: empty module lists are valid and malformed module lists fail closed", (t) => {
+  const empty = load(t, withModules(pom));
+  assert.deepEqual(empty.nativeProject.sources, ["pom.xml"]);
+  assert.throws(() => load(t, withModules(pom, "")), /relative path/);
+  assert.throws(() => load(t, withModules(pom, resolve("child"))), /relative path/);
+  assert.throws(() => load(t, withModules(pom, "${missing}")), /Unknown Maven property/);
+  assert.throws(() => load(t, withModules(pom.replace(">pom<", ">jar<"), "child")), /packaging/);
+  const invalid = withModules(pom, "child").replaceAll("module>", "other>");
+  assert.throws(() => load(t, invalid), /modules list/);
+});
+
 test("maven: a parent symlink cannot leave the selected root", (t) => {
   const root = workspace(t);
   mkdirSync(join(root, "child"));
@@ -302,13 +375,13 @@ test("maven: rejects duplicate dependency sections and malformed managed lists",
   assert.throws(() => load(t, malformed), /dependencies/);
 });
 
-test("maven: rejects unsupported models and multi-POM features", (t) => {
+test("maven: rejects unsupported models, profiles and subprojects", (t) => {
   assert.throws(() => load(t, "<model/>"), /project/);
   assert.throws(() => load(t, pom.replace("4.0.0</model", "4.1.0</model")), /modelVersion/);
   assert.throws(() => load(t, pom.replace("<version>1.0</version>", "")), /version/);
-  ["profiles", "modules", "subprojects"].forEach((tag) => {
+  ["profiles", "subprojects"].forEach((tag) => {
     const content = pom.replace("</project>", `<${tag}/></project>`);
-    assert.throws(() => load(t, content), /Single-POM/);
+    assert.throws(() => load(t, content), /does not support/);
   });
 });
 

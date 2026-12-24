@@ -672,10 +672,24 @@ In `dependencyManagement`, entries that match after expansion can supply a
 missing version from the parent. Tracking stops before writing if a direct
 dependency relies on a managed entry that still lacks a version.
 
-Pastoralist skips module lists in parents. Selecting a project with modules,
-using profiles, or encountering a missing, mismatched, cyclic or out-of-root
-parent stops tracking before any write. Unresolved properties, security checks,
-fixes, best-case selection and removal also fail before writing.
+### Maven modules
+
+Select the aggregator with `pastoralist --path pom.xml` to follow its
+`<modules>` recursively. Each module path is relative to the POM that lists it.
+It can name a directory or a POM file. A module inherits management only through
+its declared parent. Selecting a child skips its parent's other modules.
+
+Pastoralist writes one appendix for the selected POM. Each entry identifies the
+POM that supplied the version. Modules using the same declaration and version
+share an entry. Different effective versions or source POMs get separate entries.
+Dependents use artifact IDs, or relative POM paths when IDs repeat.
+In JSON output, `appliedOverrides` describes the selected POM. `nativeDeclarations`
+and `overrideCount` include the modules.
+
+Choose a `--root` containing all modules and local parents. Missing files,
+cycles, duplicate modules, paths outside that root and mismatched parent
+coordinates stop the scan before any write. Profiles, unresolved properties,
+security checks, fixes, best-case selection and removal remain unsupported.
 
 ## Examples
 

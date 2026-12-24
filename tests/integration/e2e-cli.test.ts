@@ -1175,6 +1175,96 @@ test("maven: attributes inherited declarations to the selected child and preserv
   assert.equal(readFileSync(target, "utf8"), saved);
 });
 
+test("maven: a reactor records each effective version beside the selected POM", async (t) => {
+  const target = createMavenReactor(MAVEN_POM, { child: MAVEN_CHILD });
+  const path = "pom.xml";
+  const result = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(result.success, true, result.errors.join("\n"));
+  assert.deepEqual(result.appliedOverrides, { "org.example:library": "2.1" });
+  assert.equal(result.overrideCount, 2);
+  assert.equal(result.nativeDeclarations?.length, 3);
+  const saved = readFileSync(target, "utf8");
+  const { appendix } = JSON.parse(saved);
+  const [service, bom, child] = result.nativeDeclarations!;
+  assert.deepEqual(appendix[service.key].dependents, { service: "org.example:library@2.1" });
+  assert.deepEqual(appendix[child.key].dependents, { child: "org.example:library@2.2" });
+  assert.equal(appendix[child.key].native.source, "pom.xml");
+  assert.equal(appendix[bom.key].native.kind, "constraint");
+  assert.equal(existsSync(join(TEST_DIR, "child/.pastoralistrc")), false);
+  const again = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(again.success, true, again.errors.join("\n"));
+  assert.equal(readFileSync(target, "utf8"), saved);
+});
+
+const createMavenReactor = (base: string, modules: Record<string, string>) => {
+  const list = Object.keys(modules)
+    .map((name) => `<module>${name}</module>`)
+    .join("");
+  const content = base.replace("</project>", `<modules>${list}</modules></project>`);
+  writeFileSync(join(TEST_DIR, "pom.xml"), content);
+  Object.entries(modules).forEach(([name, member]) => {
+    const directory = join(TEST_DIR, name);
+    mkdirSync(directory);
+    writeFileSync(join(directory, "pom.xml"), member);
+  });
+  const target = join(TEST_DIR, ".pastoralistrc");
+  return target;
+};
+
+test("maven: siblings sharing management report only the modules using that declaration", async (t) => {
+  const [management, dependency] = MAVEN_POM.split("</dependencyManagement>");
+  const base = management + "</dependencyManagement></project>";
+  const member = MAVEN_CHILD.replace("2.2", "2.1").replace("</project>", dependency);
+  const api = member.replace(">child<", ">api<");
+  const lib = member.replace(">child<", ">lib<");
+  const target = createMavenReactor(base, { api, lib });
+  const path = "pom.xml";
+  const preview = await runNativeFixture(t, TEST_DIR, { path, dryRun: true });
+  assert.equal(preview.overrideCount, 1);
+  assert.equal(existsSync(target), false);
+  const result = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(result.success, true, result.errors.join("\n"));
+  assert.equal(result.overrideCount, 1);
+  const [library] = result.nativeDeclarations!;
+  const { appendix } = JSON.parse(readFileSync(target, "utf8"));
+  const version = "org.example:library@2.1";
+  assert.deepEqual(appendix[library.key].dependents, { api: version, lib: version });
+});
+
+test("maven: repeated module artifact IDs use distinct relative POM paths", async (t) => {
+  const first = MAVEN_CHILD;
+  const second = first.replace("</parent>", "</parent><groupId>org.other</groupId>");
+  const target = createMavenReactor(MAVEN_POM, { first, second });
+  const result = await runNativeFixture(t, TEST_DIR, { path: "pom.xml" });
+  assert.equal(result.success, true, result.errors.join("\n"));
+  const child = result.nativeDeclarations!.find((entry) => entry.value === "2.2");
+  const { appendix } = JSON.parse(readFileSync(target, "utf8"));
+  assert.deepEqual(appendix[child!.key].dependents, {
+    "first/pom.xml": "org.example:library@2.2",
+    "second/pom.xml": "org.example:library@2.2",
+  });
+});
+
+test("maven: module-only declarations stay separate and disappear on removal", async (t) => {
+  const base = MAVEN_POM.split("<dependencyManagement>")[0] + "</project>";
+  const api = MAVEN_POM.replace(">service<", ">api<");
+  const lib = MAVEN_POM.replace(">service<", ">lib<");
+  const target = createMavenReactor(base, { api, lib });
+  const path = "pom.xml";
+  const first = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(first.success, true, first.errors.join("\n"));
+  assert.equal(first.overrideCount, 2);
+  const [one, , two] = first.nativeDeclarations!;
+  const { appendix } = JSON.parse(readFileSync(target, "utf8"));
+  assert.equal(appendix[one.key].native.source, "api/pom.xml");
+  assert.deepEqual(appendix[one.key].dependents, { api: "org.example:library@2.1" });
+  assert.deepEqual(appendix[two.key].dependents, { lib: "org.example:library@2.1" });
+  writeFileSync(join(TEST_DIR, path), base);
+  const refreshed = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(refreshed.success, true, refreshed.errors.join("\n"));
+  assert.equal(JSON.parse(readFileSync(target, "utf8")).appendix, undefined);
+});
+
 test("maven: removing a parent clears its stale declarations on refresh", async (t) => {
   const { path, target } = createMavenChild();
   const result = await runNativeFixture(t, TEST_DIR, { path });
@@ -1189,17 +1279,24 @@ test("maven: removing a parent clears its stale declarations on refresh", async 
   assert.equal(JSON.parse(readFileSync(target, "utf8")).appendix, undefined);
 });
 
-test("maven: an invalid or unsupported POM preserves an existing ledger", async (t) => {
+test("maven: an incomplete reactor preserves the existing appendix", async (t) => {
   const path = "pom.xml";
   const target = join(TEST_DIR, ".pastoralistrc");
   writeFileSync(join(TEST_DIR, path), MAVEN_POM);
   const tracked = await runNativeFixture(t, TEST_DIR, { path });
   assert.equal(tracked.success, true, tracked.errors.join("\n"));
   const saved = readFileSync(target, "utf8");
-  writeFileSync(join(TEST_DIR, path), MAVEN_POM.replace("</project>", "<modules/></project>"));
-  const result = await runNativeFixture(t, TEST_DIR, { path });
-  assert.equal(result.success, false);
-  assert.match(result.errors.join("\n"), /modules/);
+  const modules = "<modules><module>child</module></modules>";
+  writeFileSync(join(TEST_DIR, path), MAVEN_POM.replace("</project>", modules + "</project>"));
+  const missing = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(missing.success, false);
+  assert.match(missing.errors.join("\n"), /Missing local Maven module/);
+  assert.equal(readFileSync(target, "utf8"), saved);
+  mkdirSync(join(TEST_DIR, "child"));
+  writeFileSync(join(TEST_DIR, "child/pom.xml"), "<project>");
+  const invalid = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(invalid.success, false);
+  assert.match(invalid.errors.join("\n"), /Malformed XML/);
   assert.equal(readFileSync(target, "utf8"), saved);
 });
 

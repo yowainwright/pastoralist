@@ -1,0 +1,17 @@
+{
+  "dependency_tree": {
+    "version": "0.1.0",
+    "dependencies": [
+      {
+        "coord": "demo:app:1.0",
+        "directDependencies": ["demo:lib:jar:tests:2.0"],
+        "dependencies": ["demo:lib:jar:tests:2.0", "demo:shared:3.0"]
+      },
+      {
+        "coord": "demo:lib:jar:tests:2.0",
+        "directDependencies": ["demo:shared:3.0"]
+      },
+      { "coord": "demo:shared:3.0", "directDependencies": [] }
+    ]
+  }
+}

@@ -1,12 +1,17 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import {
+  checkStatementEnd,
+  interpolateGradle,
+  isGuarded,
   isSymbol,
   isWord,
   parseGradleScript,
   requiredArguments,
   type GradleScript,
 } from "../utils";
+
+type GradleDirectory = { name: string; directory: string; parentName: string; implicit: boolean };
 
 const BUILDS = ["build.gradle", "build.gradle.kts"];
 const SETTINGS = ["settings.gradle", "settings.gradle.kts"];
@@ -27,12 +32,11 @@ export const gradleFiles = (path: string, boundary: string) => {
   const settings = fromSettings ? selected : findFile(root, SETTINGS);
   const build = fromSettings ? findFile(root, BUILDS) : selected;
   const content = settings ? readGradleFile(settings, limit) : "";
-  const { name, projects } = readSettings(content, root);
-  const children = projects.flatMap((project) => childBuild(project, limit));
-  const input = basename(build ?? selected);
-  const empty = !build && !children.length;
+  const { name, projects } = readSettings(content, root, settings);
+  const children = projects.map((project) => childBuild(project, limit));
+  const empty = !build && !children.some((child) => child.path);
   if (empty) throw new Error("No Gradle build files found");
-  const result = { root, limit, settings, build, name, children, input };
+  const result = { root, limit, settings, build, name, children };
   return result;
 };
 
@@ -45,12 +49,12 @@ export const readGradleFile = (path: string, limit: string) => {
   return data;
 };
 
-const childBuild = (project: { name: string; directory: string }, limit: string) => {
-  const { directory, name } = project;
-  checkGradlePath(directory, limit);
-  const path = findFile(directory, BUILDS);
-  const builds = path ? [{ path, name }] : [];
-  return builds;
+const childBuild = (project: GradleDirectory, limit: string) => {
+  const required = !project.implicit || existsSync(project.directory);
+  if (required) checkGradlePath(project.directory, limit);
+  const path = findFile(project.directory, BUILDS);
+  const child = Object.assign({}, project, { path });
+  return child;
 };
 
 const checkGradlePath = (path: string, limit: string) => {
@@ -66,48 +70,91 @@ const findFile = (directory: string, names: string[]) => {
   return path;
 };
 
-const readSettings = (content: string, root: string) => {
-  const script = parseGradleScript(content);
-  const locations = new Map<string, string>();
-  const empty: string[] = [];
+const readSettings = (content: string, root: string, settings?: string) => {
+  const script = parseGradleScript(content, settings);
+  const directories = new Map<string, GradleDirectory>();
   let name = basename(root);
   script.tokens.forEach((token, index) => {
-    if (isWord(token, "projectDir")) setLocation(script, index, locations);
+    checkBuildFileName(script, index);
+    if (isWord(token, "setProjectDir")) throw new Error("Unsupported Gradle setProjectDir");
+    if (isWord(token, "include")) includeProjects(script, index, root, directories);
+    if (isWord(token, "projectDir")) setLocation(script, index, root, directories);
     if (isWord(token, "rootProject")) name = rootName(script, index) ?? name;
   });
-  const paths = script.tokens.flatMap((token, index) => {
-    if (!isWord(token, "include")) return empty;
-    const { values } = requiredArguments(script, index);
-    return values;
-  });
-  const includes = new Set(paths.flatMap(projectPaths));
-  const projects = projectDirectories(root, includes, locations);
+  const projects = Array.from(directories.values());
   const result = { name, projects };
   return result;
 };
 
-const projectPaths = (value: string) => {
-  const parts = value.replace(/^:/, "").split(":");
-  const paths = parts.map((part, index) => {
-    const invalid = ["", ".", ".."].includes(part) || /[\\/]/.test(part);
-    if (invalid) throw new Error(`Invalid Gradle project: ${value}`);
-    const path = parts.slice(0, index + 1).join(":");
-    return path;
-  });
-  return paths;
+const includeProjects = (
+  script: GradleScript,
+  index: number,
+  root: string,
+  directories: Map<string, GradleDirectory>,
+) => {
+  checkSetting(script, index);
+  const { values, next } = requiredArguments(script, index);
+  checkStatementEnd(script, next);
+  values.forEach((path) => includeProject(root, directories, path.replace(/^:/, "")));
 };
 
-const setLocation = (script: GradleScript, index: number, locations: Map<string, string>) => {
+const checkBuildFileName = ({ tokens }: GradleScript, index: number) => {
+  const token = tokens[index];
+  const assignment = isWord(token, "buildFileName") && isSymbol(tokens[index + 1], "=");
+  const changed = assignment && !isSymbol(tokens[index + 2], "=");
+  const setter = isWord(token, "setBuildFileName");
+  const custom = changed || setter;
+  if (custom) throw new Error("Unsupported Gradle buildFileName assignment");
+};
+
+const includeProject = (root: string, directories: Map<string, GradleDirectory>, value: string) => {
+  const parts = value.split(":");
+  let parentName = "";
+  parts.forEach((part) => {
+    const invalid = ["", ".", ".."].includes(part) || /[\\/]/.test(part);
+    if (invalid) throw new Error(`Invalid Gradle project: ${value}`);
+    const name = parentName ? `${parentName}:${part}` : part;
+    const existing = directories.get(name);
+    const parent = directories.get(parentName)?.directory ?? root;
+    const directory = existing?.directory ?? resolve(parent, part);
+    const implicit = name !== value && existing?.implicit !== false;
+    directories.set(name, { name, directory, parentName, implicit });
+    parentName = name;
+  });
+};
+
+const setLocation = (
+  script: GradleScript,
+  index: number,
+  root: string,
+  directories: Map<string, GradleDirectory>,
+) => {
   const { tokens } = script;
   if (!isSymbol(tokens[index + 1], "=")) return;
+  const { id, location } = projectLocation(script, index);
+  const name = id.replace(/^:/, "");
+  const project = directories.get(name);
+  if (!project) throw new Error(`Unknown Gradle project: ${id}`);
+  const directory = resolve(root, location);
+  const mapped = Object.assign({}, project, { directory, implicit: false });
+  directories.set(name, mapped);
+};
+
+const projectLocation = (script: GradleScript, index: number) => {
+  const { tokens } = script;
   const project = isWord(tokens[index - 5], "project") && isSymbol(tokens[index - 1], ".");
   const file = isWord(tokens[index + 2], "file");
   const supported = project && file;
   if (!supported) throw new Error("Unsupported Gradle projectDir assignment");
+  checkSetting(script, index - 5);
   const [id] = requiredArguments(script, index - 5).values;
-  const [location] = requiredArguments(script, index + 2).values;
+  const { values, next } = requiredArguments(script, index + 2);
+  checkStatementEnd(script, next);
+  if (values.length !== 1) throw new Error("Unsupported Gradle projectDir arguments");
+  const [location] = values;
   if (isAbsolute(location)) throw new Error("Expected relative Gradle projectDir");
-  locations.set(id.replace(/^:/, ""), location);
+  const result = { id, location };
+  return result;
 };
 
 const rootName = (script: GradleScript, index: number) => {
@@ -115,27 +162,18 @@ const rootName = (script: GradleScript, index: number) => {
   const name = isSymbol(tokens[index + 1], ".") && isWord(tokens[index + 2], "name");
   const assignment = name && isSymbol(tokens[index + 3], "=");
   if (!assignment) return undefined;
+  checkSetting(script, index);
   const value = tokens[index + 4];
   if (value?.type !== "string") throw new Error("Unresolved Gradle project name");
-  const { value: projectName } = value;
+  checkStatementEnd(script, index + 5);
+  const projectName = interpolateGradle(value, {});
   return projectName;
 };
 
-const projectDirectories = (
-  root: string,
-  includes: Set<string>,
-  locations: Map<string, string>,
-) => {
-  const directories = new Map<string, string>();
-  const projects = Array.from(includes, (name) => {
-    const parts = name.split(":");
-    const child = parts.at(-1)!;
-    const parent = directories.get(parts.slice(0, -1).join(":")) ?? root;
-    const location = locations.get(name);
-    const directory = location ? resolve(root, location) : resolve(parent, child);
-    directories.set(name, directory);
-    const project = { name, directory };
-    return project;
-  });
-  return projects;
+const checkSetting = (script: GradleScript, index: number) => {
+  let start = index;
+  while (isSymbol(script.tokens[start - 1], ".")) start -= 2;
+  const nested = script.blocks[index].length > 0;
+  const conditional = nested || isGuarded(script, start);
+  if (conditional) throw new Error("Unsupported Gradle conditional or deferred settings");
 };

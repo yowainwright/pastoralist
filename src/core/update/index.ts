@@ -485,13 +485,14 @@ const partitionNativeAppendix = (ctx: UpdateContext, fresh: Appendix) => {
   const selected: Appendix = {};
   const foreignAppendix: Appendix = {};
   const sources = nativeSourcePaths(ctx.options.nativeProject);
+  const perInput = ctx.options.nativeProject?.manager !== "gradle";
   Object.entries(ctx.existingAppendix ?? {}).forEach(([key, item]) => {
     const owned = ownsNativeEntry(ctx, item, fresh[key], sources);
     const missing = !Object.hasOwn(fresh, key);
     const release = owned && missing;
     const previous = release ? withoutNativeInput(ctx, item) : item;
-    const hasOwners = (previous.native?.inputs?.length ?? 0) > 0;
-    const shared = release && hasOwners;
+    const hasOwners = Boolean(previous.native?.inputs?.length);
+    const shared = release && perInput && hasOwners;
     const selectedOwner = owned && !shared;
     const target = selectedOwner ? selected : foreignAppendix;
     target[key] = selectedOwner ? item : previous;
@@ -611,6 +612,7 @@ const matchesNativeInput = (
   project: NativeProject,
   sources: Set<string>,
 ): boolean => {
+  if (project.manager === "gradle") return true;
   const inputs = native.inputs;
   const input = project.input;
   const knownInput = inputs !== undefined && input !== undefined;

@@ -17,13 +17,8 @@ export const loadGradleProject = (path: string, root = dirname(path)) => {
   const { build, name, limit } = files;
   const properties = projectProperties(files.root, limit);
   const parent = build ? readMember(files, build, name, properties) : undefined;
-  const inherited = Object.assign({}, properties, parent?.extensions);
-  const children = files.children.map((child) => {
-    const local = projectProperties(dirname(child.path), limit);
-    const variables = Object.assign({}, inherited, local);
-    const member = readMember(files, child.path, child.name, variables);
-    return member;
-  });
+  const inherited = parent?.extensions ?? properties;
+  const children = childMembers(files, inherited);
   const roots = parent ? [parent] : [];
   const members = roots.concat(children);
   const config = rootConfig(name, parent);
@@ -31,6 +26,24 @@ export const loadGradleProject = (path: string, root = dirname(path)) => {
   const appendixEcosystem = "Maven" as const;
   const result = { config, nativeProject, appendixEcosystem };
   return result;
+};
+
+const childMembers = (files: GradleFiles, inherited: Record<string, string>) => {
+  const properties = new Map<string, Record<string, string>>();
+  const members: GradleMember[] = [];
+  files.children.forEach(({ name, directory, path, parentName }) => {
+    const parent = properties.get(parentName) ?? inherited;
+    const local = projectProperties(directory, files.limit);
+    const variables = Object.assign({}, parent, local);
+    if (!path) {
+      properties.set(name, variables);
+      return;
+    }
+    const member = readMember(files, path, name, variables);
+    properties.set(name, member.extensions);
+    members[members.length] = member;
+  });
+  return members;
 };
 
 const projectProperties = (directory: string, limit: string): Record<string, string> => {
@@ -49,15 +62,17 @@ const readMember = (
 ) => {
   const source = relative(files.root, path).split(sep).join("/");
   const content = readGradleFile(path, files.limit);
-  const { dependencies, declarations, extensions } = readGradleBuild(content, source, variables);
-  const manifest = { path, name, dependencies };
-  const member = { manifest, source, declarations, extensions };
+  const build = readGradleBuild(content, source, variables);
+  const { declarations, extensions, dependencies, scoped } = build;
+  const usage = Object.assign({}, dependencies, scoped);
+  const manifest = { path, name, dependencies: usage };
+  const member = { manifest, source, declarations, extensions, dependencies };
   return member;
 };
 
 const rootConfig = (name: string, parent?: GradleMember) => {
   const version = "";
-  const dependencies = parent?.manifest.dependencies ?? {};
+  const dependencies = parent?.dependencies ?? {};
   const declarations = parent?.declarations ?? [];
   const global = declarations.filter((item) => item.kind === "override" && !item.scope);
   const overrides = Object.fromEntries(global.map((item) => [item.name, item.value]));
@@ -66,7 +81,7 @@ const rootConfig = (name: string, parent?: GradleMember) => {
 };
 
 const gradleProject = (files: GradleFiles, members: GradleMember[]): NativeProject => {
-  const { root, settings, input, limit } = files;
+  const { root, settings, limit } = files;
   const settingsSources = settings ? [basename(settings)] : [];
   const sources = settingsSources.concat(members.map((member) => member.source));
   const manifests = members.map((member) => member.manifest);
@@ -75,7 +90,7 @@ const gradleProject = (files: GradleFiles, members: GradleMember[]): NativeProje
   const packageCount = new Set(locked).size;
   const tracking = Object.fromEntries(manifests.map(incompleteTracking));
   const manager = "gradle" as const;
-  const data = { manager, root, input, manifests, sources, tracking, packageCount };
+  const data = { manager, root, manifests, sources, tracking, packageCount };
   const project = Object.assign({}, data, ownership);
   return project;
 };

@@ -1,0 +1,13 @@
+{
+  "version": "3",
+  "artifacts": {
+    "demo:client": { "shasums": { "jar": "0" }, "version": "1.0" },
+    "demo:lib": { "shasums": { "jar": "0", "tests": "0" }, "version": "2.0" },
+    "demo:shared": { "shasums": { "jar": "0" }, "version": "3.0" }
+  },
+  "dependencies": {
+    "demo:client": ["demo:lib:jar:tests"],
+    "demo:lib:jar:tests": ["demo:shared"]
+  },
+  "repositories": {}
+}

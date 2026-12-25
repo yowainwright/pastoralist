@@ -41,8 +41,9 @@ summary mode and does not modify `package.json`.
 > Type: **`string`**
 > Default: auto-detect the project manifest
 
-Select `package.json`, a supported Python manifest, a requirements file, Conda pins, or `pom.xml`.
-Maven requires an explicit path. If the directory contains both
+Select `package.json`, a supported Python manifest, a requirements file, Conda pins,
+`pom.xml` or a Gradle build or settings file.
+Maven and Gradle require an explicit path. If the directory contains both
 a JavaScript project and a Python project, pass the path to the one you want to track.
 If uv and PDM both claim the Python manifest, Pastoralist reports an ambiguity before writing.
 
@@ -690,6 +691,25 @@ Choose a `--root` containing all modules and local parents. Missing files,
 cycles, duplicate modules, paths outside that root and mismatched parent
 coordinates stop the scan before any write. Profiles, unresolved properties,
 security checks, fixes, best-case selection and removal remain unsupported.
+
+### Gradle
+
+```sh
+pastoralist --path settings.gradle.kts --dry-run
+```
+
+Select `build.gradle`, `settings.gradle` or either Kotlin `.gradle.kts` file.
+The root build and its settings file select the same project. Pastoralist follows
+literal `include` paths and `projectDir = file(...)` mappings without running Gradle.
+It reads local `gradle.properties` files and shares root `ext` values with children.
+
+`appliedOverrides` lists root forces and strict versions. `nativeDeclarations`
+also includes child declarations, constraints, platforms and substitutions.
+Only matching direct dependencies in the declaring project establish usage.
+Lockfiles supply package counts. A constraint alone leaves usage unknown.
+
+Unresolved tracked versions and cross-project configuration blocks stop the
+scan before any write. Use `--dry-run` when sharing a directory with npm or Python.
 
 ## Examples
 

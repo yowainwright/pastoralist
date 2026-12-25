@@ -1111,6 +1111,98 @@ const assertCompactUvAppendix = (content: string) => {
   assert.strictEqual(entry.ecosystem, "PyPI");
 };
 
+test("gradle: default discovery ignores builds and explicit previews leave no ledger", async (t) => {
+  const path = "build.gradle.kts";
+  writeFileSync(join(TEST_DIR, path), 'resolutionStrategy.force("g:a:1")');
+  const implicit = await runNativeFixture(t, TEST_DIR);
+  assert.equal(implicit.success, false);
+  assert.match(implicit.errors.join("\n"), /package\.json/);
+  const preview = await runNativeFixture(t, TEST_DIR, { path, dryRun: true });
+  assert.equal(preview.success, true, preview.errors.join("\n"));
+  assert.deepEqual(preview.appliedOverrides, { "g:a": "1" });
+  assert.equal(existsSync(join(TEST_DIR, ".pastoralistrc")), false);
+});
+
+test("gradle: npm and uv keep their default inputs and ledgers", async (t) => {
+  const web = createFixture("web", singleOverrideManifest);
+  const uv = createUvFixture();
+  const verify = async (root: string, expected: Record<string, string>) => {
+    const path = "build.gradle";
+    writeFileSync(join(root, path), "resolutionStrategy.force 'g:a:1'");
+    const implicit = await runNativeFixture(t, root);
+    assert.deepEqual(implicit.appliedOverrides, expected);
+    const target = join(root, ".pastoralistrc");
+    const saved = existsSync(target) ? readFileSync(target, "utf8") : undefined;
+    const preview = await runNativeFixture(t, root, { path, dryRun: true });
+    assert.deepEqual(preview.appliedOverrides, { "g:a": "1" });
+    const result = await runNativeFixture(t, root, { path });
+    assert.equal(result.success, false);
+    assert.match(result.errors.join("\n"), /Gradle tracking would share/);
+    assert.equal(existsSync(target) ? readFileSync(target, "utf8") : undefined, saved);
+  };
+  await verify(dirname(web), { lodash: "4.17.21" });
+  await verify(uv.root, { urllib3: "==2.8.0" });
+});
+
+const createGradleProject = () => {
+  const settings = 'rootProject.name = "sample"\ninclude(":app", ":server")';
+  const root = 'configurations.all { resolutionStrategy.force("g:a:1") }';
+  const app = [
+    "configurations.all { resolutionStrategy.force 'g:b:2' }",
+    "dependencies { implementation 'g:a:2'; implementation 'g:b:3'",
+    "  constraints { testImplementation 'g:c:4' } }",
+  ].join("\n");
+  mkdirSync(join(TEST_DIR, "app"));
+  mkdirSync(join(TEST_DIR, "server"));
+  writeFileSync(join(TEST_DIR, "settings.gradle.kts"), settings);
+  writeFileSync(join(TEST_DIR, "build.gradle.kts"), root);
+  writeFileSync(join(TEST_DIR, "app/build.gradle"), app);
+  writeFileSync(join(TEST_DIR, "server/build.gradle"), "dependencies { implementation 'g:b:3' }");
+  const target = join(TEST_DIR, ".pastoralistrc");
+  const fixture = { root, app, target };
+  return fixture;
+};
+
+test("gradle: root and child declarations stay with their owning projects", async (t) => {
+  const { root, app, target } = createGradleProject();
+  const result = await runNativeFixture(t, TEST_DIR, { path: "settings.gradle.kts" });
+  assert.equal(result.success, true, result.errors.join("\n"));
+  assert.deepEqual(result.appliedOverrides, { "g:a": "1" });
+  const [parent, child, constraint] = result.nativeDeclarations!;
+  const saved = readFileSync(target, "utf8");
+  const { appendix } = JSON.parse(saved);
+  assert.deepEqual(Object.keys(appendix[parent.key].dependents), ["sample"]);
+  assert.match(appendix[parent.key].dependents.sample, /dependency usage unknown/);
+  assert.deepEqual(appendix[child.key].dependents, { app: "g:b@3" });
+  assert.match(appendix[constraint.key].dependents.app, /dependency usage unknown/);
+  const refresh = await runNativeFixture(t, TEST_DIR, { path: "build.gradle.kts" });
+  assert.equal(refresh.success, true, refresh.errors.join("\n"));
+  assert.equal(readFileSync(target, "utf8"), saved);
+  assert.equal(readFileSync(join(TEST_DIR, "build.gradle.kts"), "utf8"), root);
+  assert.equal(readFileSync(join(TEST_DIR, "app/build.gradle"), "utf8"), app);
+});
+
+test("gradle: unresolved versions preserve the ledger and valid removals clear stale entries", async (t) => {
+  const { target } = createGradleProject();
+  const path = "build.gradle.kts";
+  const first = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(first.success, true, first.errors.join("\n"));
+  const saved = readFileSync(target, "utf8");
+  const environment = Object.assign({}, process.env, { ORG_GRADLE_PROJECT_missing: "9" });
+  t.mock.property(process, "env", environment);
+  writeFileSync(join(TEST_DIR, path), 'resolutionStrategy.force("g:a:$missing")');
+  const failed = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(failed.success, false);
+  assert.match(failed.errors.join("\n"), /Unresolved Gradle/);
+  assert.equal(readFileSync(target, "utf8"), saved);
+  writeFileSync(join(TEST_DIR, path), "");
+  const refresh = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(refresh.success, true, refresh.errors.join("\n"));
+  const { appendix } = JSON.parse(readFileSync(target, "utf8"));
+  assert.equal(appendix[first.nativeDeclarations![0].key], undefined);
+  assert.equal(Object.keys(appendix).length, 2);
+});
+
 test("maven: only an explicit pom.xml selects tracking and dry runs leave no ledger", async (t) => {
   const path = "pom.xml";
   writeFileSync(join(TEST_DIR, path), MAVEN_POM);

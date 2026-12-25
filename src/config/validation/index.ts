@@ -333,14 +333,17 @@ function isAppendixEcosystem(value: unknown): boolean {
 }
 
 const validNativeKind = (value: Record<string, unknown>): boolean => {
-  if (value.manager !== "maven") {
+  const gradle = value.manager === "gradle";
+  const java = gradle || value.manager === "maven";
+  if (!java) {
     const known = NATIVE_DECLARATION_KINDS.has(String(value.kind));
     const python = value.ecosystem === "PyPI" || value.ecosystem === "Conda";
     const valid = known && python;
     return valid;
   }
   const managed = value.kind === "override" || value.kind === "constraint";
-  const valid = managed && value.ecosystem === "Maven";
+  const substitution = gradle && value.kind === "source";
+  const valid = (managed || substitution) && value.ecosystem === "Maven";
   return valid;
 };
 

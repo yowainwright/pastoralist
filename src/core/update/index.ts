@@ -230,7 +230,7 @@ const buildNativeDeclaration = (
   const key = nativeDeclarationKey(manager, declaration);
   const native = createNativeDeclaration(ctx, declaration, key);
   const { ecosystem } = declaration;
-  const entry = buildNativeEntry(ctx, declaration, graph);
+  const entry = buildNativeEntry(ctx, declaration, graph, key);
   const item = Object.assign({}, entry, { ecosystem, native });
   const result: [string, AppendixItem] = [key, item];
   return result;
@@ -240,9 +240,10 @@ const buildNativeEntry = (
   ctx: UpdateContext,
   declaration: EcosystemDeclaration,
   graph: RootDependencyContext,
+  key: string,
 ): AppendixItem => {
   if (declaration.ecosystem === "Maven") {
-    const entry = buildMavenEntry(ctx, declaration);
+    const entry = buildMavenEntry(ctx, declaration, key);
     return entry;
   }
   const { name, value } = declaration;
@@ -252,8 +253,7 @@ const buildNativeEntry = (
   return entry;
 };
 
-const buildMavenEntry = (ctx: UpdateContext, declaration: MavenDeclaration) => {
-  const id = nativeDeclarationKey("maven", declaration);
+const buildMavenEntry = (ctx: UpdateContext, declaration: MavenDeclaration, id: string) => {
   const owners = ctx.options.nativeProject?.declarationOwners?.get(id);
   const name = ctx.config?.name ?? "root";
   const dependencies = ctx.config?.dependencies ?? {};

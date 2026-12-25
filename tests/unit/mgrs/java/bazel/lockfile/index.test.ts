@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
+import { getDependencyUsage } from "../../../../../../src/core/dep-tracker";
 import {
   lockedName,
   readBazelTracking,
@@ -20,15 +21,41 @@ const INVALID_LOCKS = [
   ["an unknown format", "{}"],
   ["missing tables", '{"version":"2","artifacts":{}}'],
   ["v4", '{"version":"4","artifacts":[],"dependencies":{},"repositories":{}}'],
-  ["an unknown legacy version", '{"dependency_tree":{"version":"9","dependencies":[]}}'],
-  ["a malformed legacy entry", '{"dependency_tree":{"dependencies":[null]}}'],
+  [
+    "a missing legacy version",
+    '{"dependency_tree":{"dependencies":[{"coord":"demo:app:1","directDependencies":[]}]}}',
+  ],
+  [
+    "an unknown legacy version",
+    '{"dependency_tree":{"version":"9","dependencies":[{"coord":"demo:app:1","directDependencies":[]}]}}',
+  ],
+  ["an empty legacy tree", '{"dependency_tree":{"version":"0.1.0","dependencies":[]}}'],
+  ["a malformed legacy entry", '{"dependency_tree":{"version":"0.1.0","dependencies":[null]}}'],
+  [
+    "a legacy entry without dependency information",
+    '{"dependency_tree":{"version":"0.1.0","dependencies":[{"coord":"demo:app:1"}]}}',
+  ],
   [
     "duplicate coordinates",
-    '{"dependency_tree":{"dependencies":[{"coord":"g:a:1"},{"coord":"g:a:1"}]}}',
+    '{"dependency_tree":{"version":"0.1.0","dependencies":[{"coord":"g:a:1","dependencies":[]},{"coord":"g:a:1","dependencies":[]}]}}',
   ],
   [
     "invalid direct edges",
-    '{"dependency_tree":{"dependencies":[{"coord":"g:a:1","directDependencies":null}]}}',
+    '{"dependency_tree":{"version":"0.1.0","dependencies":[{"coord":"g:a:1","directDependencies":null}]}}',
+  ],
+  ["a missing v2 shasums table", lockWithShasums("2")],
+  ["a null v3 shasums table", lockWithShasums("3", null)],
+  ["an empty v3 shasums table", lockWithShasums("3", {})],
+  ["a non-string v2 checksum", lockWithShasums("2", { jar: false })],
+  ["a blank v3 checksum", lockWithShasums("3", { jar: " " })],
+  ["an invalid classifier", lockWithShasums("3", { jar: "0", "jar:tests": "1" })],
+  [
+    "a blank artifact version",
+    '{"version":"3","artifacts":{"demo:app":{"version":" ","shasums":{"jar":"0"}}},"dependencies":{},"repositories":{}}',
+  ],
+  [
+    "a classifier in an artifact key",
+    '{"version":"2","artifacts":{"demo:app:jar:tests":{"version":"1","shasums":{"jar":"0"}}},"dependencies":{},"repositories":{}}',
   ],
   [
     "a malformed coordinate",
@@ -39,6 +66,15 @@ const INVALID_LOCKS = [
     '{"version":"3","artifacts":{},"dependencies":{"g:a":[false]},"repositories":{}}',
   ],
 ] as const;
+
+function lockWithShasums(version: "2" | "3", shasums?: unknown) {
+  const artifact = { version: "1", shasums };
+  const artifacts = { "demo:app": artifact };
+  const dependencies = {};
+  const repositories = {};
+  const content = JSON.stringify({ version, artifacts, dependencies, repositories });
+  return content;
+}
 
 const writeLock = (t: TestContext, content: string) => {
   const directory = mkdtempSync(join(tmpdir(), "bazel-lock-"));
@@ -72,9 +108,9 @@ test("bazel lockfile: v1 selects the binary jar alongside sources", (t) => {
     t,
     `{
     "dependency_tree": { "version": "0.1.0", "dependencies": [
-      { "coord": "demo:lib:jar:sources:1" },
+      { "coord": "demo:lib:jar:sources:1", "directDependencies": [] },
       { "coord": "demo:lib:1", "dependencies": ["demo:child:2"] },
-      { "coord": "demo:child:2" }
+      { "coord": "demo:child:2", "directDependencies": [] }
     ] }
   }`,
   );
@@ -87,8 +123,9 @@ test("bazel lockfile: ambiguous v1 versions leave usage unknown", (t) => {
   const path = writeLock(
     t,
     `{
-    "dependency_tree": { "dependencies": [
-      { "coord": "demo:lib:1" }, { "coord": "demo:lib:2" }
+    "dependency_tree": { "version": "0.1.0", "dependencies": [
+      { "coord": "demo:lib:1", "directDependencies": [] },
+      { "coord": "demo:lib:2", "directDependencies": [] }
     ] }
   }`,
   );
@@ -133,7 +170,7 @@ test("bazel lockfile: a dependency key cannot stand in for a missing artifact", 
     t,
     `{
     "version": "3",
-    "artifacts": { "demo:app": { "version": "1" } },
+    "artifacts": { "demo:app": { "version": "1", "shasums": { "jar": null } } },
     "dependencies": { "demo:app": ["demo:absent"], "demo:absent": [] },
     "repositories": {}
   }`,
@@ -170,5 +207,6 @@ INVALID_LOCKS.forEach(([name, data]) => {
     assert.equal(tracking.complete, false);
     assert.deepEqual(tracking.diagnostic, { lockfile, reason: "invalid-or-unsupported-lockfile" });
     assert.deepEqual(tracking.dependents["demo:app"], ["demo:app"]);
+    assert.equal(getDependencyUsage("demo:other", tracking), "unknown");
   });
 });

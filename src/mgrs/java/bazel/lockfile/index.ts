@@ -82,8 +82,8 @@ const resolveId = (lock: MavenLock, name: string): string => {
 
 const readLegacy = (tree: Record<string, unknown>) => {
   const { version, dependencies } = tree;
-  const supported = version === undefined || version === "0.1.0";
-  const valid = supported && Array.isArray(dependencies);
+  const populated = Array.isArray(dependencies) && dependencies.length > 0;
+  const valid = version === "0.1.0" && populated;
   if (!valid) throw new Error("Unsupported Bazel dependency tree");
   const entries = dependencies.map(legacyEntry);
   const { length: count } = entries;
@@ -94,7 +94,7 @@ const readLegacy = (tree: Record<string, unknown>) => {
 const legacyEntry = (node: unknown): LockEntry => {
   if (!isRecord(node)) throw new Error("Invalid Bazel dependency");
   const id = coordinate(node.coord, true);
-  const { dependencies: all = [], directDependencies = all } = node;
+  const { directDependencies = node.dependencies } = node;
   const dependencies = dependencyList(directDependencies, true);
   const entry = packageEntry(id, dependencies);
   return entry;
@@ -122,16 +122,26 @@ const dependencyEntry = ([key, value]: [string, unknown]) => {
   return entry;
 };
 
+const classifierName = ([name, checksum]: [string, unknown]) => {
+  const validName = /^[^:\s]+$/.test(name);
+  if (!validName) throw new Error(`Invalid Bazel classifier: ${name}`);
+  const hasValue = typeof checksum === "string" && checksum.trim().length > 0;
+  const invalid = checksum !== null && !hasValue;
+  if (invalid) throw new Error(`Invalid checksum for ${name}`);
+  return name;
+};
+
 const artifactIds = ([key, data]: [string, unknown]) => {
   const id = coordinate(key, false);
   if (!isRecord(data)) throw new Error("Invalid Bazel artifact");
-  const versioned = typeof data.version === "string" && data.version.length > 0;
+  const versioned = typeof data.version === "string" && data.version.trim().length > 0;
   if (!versioned) throw new Error(`Missing artifact version for ${id}`);
-  const sums = data.shasums ?? { jar: null };
-  if (!isRecord(sums)) throw new Error(`Invalid classifiers for ${id}`);
-  const classifiers = Object.keys(sums);
+  const { shasums } = data;
+  if (!isRecord(shasums)) throw new Error(`Invalid classifiers for ${id}`);
+  const classifiers = Object.entries(shasums).map(classifierName);
   if (!classifiers.length) throw new Error(`Missing classifiers for ${id}`);
-  const [group, artifact, extension = "jar"] = id.split(":");
+  const [group, artifact, extension = "jar", extra] = id.split(":");
+  if (extra) throw new Error(`Unexpected classifier in artifact key: ${id}`);
   const ids = classifiers.map((classifier) => {
     if (classifier === "jar") return id;
     const classified = `${group}:${artifact}:${extension}:${classifier}`;

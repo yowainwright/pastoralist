@@ -300,7 +300,18 @@
           "required": ["manager", "name", "value", "kind", "source", "scope", "ecosystem"],
           "properties": {
             "manager": {
-              "enum": ["uv", "pdm", "pip", "conda", "pixi", "poetry", "pipenv", "hatch", "maven"]
+              "enum": [
+                "uv",
+                "pdm",
+                "pip",
+                "conda",
+                "pixi",
+                "poetry",
+                "pipenv",
+                "hatch",
+                "maven",
+                "gradle"
+              ]
             },
             "name": { "type": "string" },
             "value": { "type": "string" },
@@ -311,12 +322,14 @@
             "scope": { "type": "string" },
             "ecosystem": { "enum": ["PyPI", "Conda", "Maven"] }
           },
-          "if": { "properties": { "manager": { "const": "maven" } } },
+          "if": { "properties": { "manager": { "enum": ["maven", "gradle"] } } },
           "then": {
             "properties": {
               "ecosystem": { "const": "Maven" },
-              "kind": { "enum": ["override", "constraint"] }
-            }
+              "kind": { "enum": ["override", "constraint", "source"] }
+            },
+            "if": { "properties": { "manager": { "const": "maven" } } },
+            "then": { "properties": { "kind": { "enum": ["override", "constraint"] } } }
           },
           "else": { "properties": { "ecosystem": { "enum": ["PyPI", "Conda"] } } }
         },

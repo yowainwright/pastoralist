@@ -41,8 +41,9 @@ summary mode and does not modify `package.json`.
 > Type: **`string`**
 > Default: auto-detect the project manifest
 
-Select `package.json`, a supported Python manifest, a requirements file, Conda pins, or `pom.xml`.
-Maven requires an explicit path. If the directory contains both
+Select `package.json`, a supported Python manifest, a requirements file, Conda pins,
+`pom.xml` or a Gradle build or settings file.
+Maven and Gradle require an explicit path. If the directory contains both
 a JavaScript project and a Python project, pass the path to the one you want to track.
 If uv and PDM both claim the Python manifest, Pastoralist reports an ambiguity before writing.
 
@@ -690,6 +691,44 @@ Choose a `--root` containing all modules and local parents. Missing files,
 cycles, duplicate modules, paths outside that root and mismatched parent
 coordinates stop the scan before any write. Profiles, unresolved properties,
 security checks, fixes, best-case selection and removal remain unsupported.
+
+### Gradle
+
+```sh
+pastoralist --path settings.gradle.kts --dry-run
+```
+
+Select `build.gradle`, `settings.gradle` or either Kotlin `.gradle.kts` file.
+The root build and its settings file select the same project. Pastoralist follows
+literal `include` paths and `projectDir = file(...)` mappings without running Gradle.
+It decodes escapes and continued lines in local `gradle.properties` files and
+shares root `ext` values with children. The project directory owns the ledger,
+so switching between Groovy and Kotlin builds clears obsolete entries.
+
+`appliedOverrides` lists project-wide forces in the root build.
+`nativeDeclarations` also includes child declarations, configuration-specific
+forces, strict versions, constraints, platforms and substitutions. Scoped overrides
+only report direct usage in the same configuration of the declaring project.
+Rewriting a dependency from a `dependencies` block to
+`dependencies.add("implementation", "g:a:1!!")` keeps its ledger entry and notes
+when the configuration and coordinate match. Unresolved arguments in a qualified
+`add` call stop the scan before any write.
+The last literal force flag applies, including a chained `.setForce(true)`
+or `.setForce(false)` after the dependency call or its configuration block. A later
+`require` replaces a `strictly` constraint, and a later `strictly` restores it.
+Version blocks on `platform(...)` and `enforcedPlatform(...)` follow the same
+rules. Both remain constraints and do not count as direct usage. Calling
+`rejectAll()` or using a direct setter such as `setVersion("2")` or
+`version = "2"` stops the scan before any write.
+Lockfiles supply package counts. A constraint alone leaves usage unknown.
+
+Keep `include`, `projectDir` and `rootProject.name` at the top level of the
+settings file. Partial expressions, conditional or deferred declarations,
+unresolved versions and cross-project configuration stop the scan before any
+write. Pastoralist also stops if a build or settings file applies another
+script, such as `apply from: 'overrides.gradle'` or `apply(from = "overrides.gradle.kts")`.
+Replacing `forcedModules` and assigning a custom `buildFileName` are unsupported.
+Use `--dry-run` when sharing a directory with npm or Python.
 
 ## Examples
 

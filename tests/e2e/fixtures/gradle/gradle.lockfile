@@ -1,0 +1,4 @@
+# This is a Gradle generated file for dependency locking.
+com.google.guava:guava:33.3.1-jre=compileClasspath,runtimeClasspath
+org.yaml:snakeyaml:2.3=compileClasspath,runtimeClasspath
+empty=

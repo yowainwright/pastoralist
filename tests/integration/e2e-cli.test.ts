@@ -1111,6 +1111,383 @@ const assertCompactUvAppendix = (content: string) => {
   assert.strictEqual(entry.ecosystem, "PyPI");
 };
 
+test("gradle: default discovery ignores builds and explicit previews leave no ledger", async (t) => {
+  const path = "build.gradle.kts";
+  writeFileSync(join(TEST_DIR, path), 'resolutionStrategy.force("g:a:1")');
+  const implicit = await runNativeFixture(t, TEST_DIR);
+  assert.equal(implicit.success, false);
+  assert.match(implicit.errors.join("\n"), /package\.json/);
+  const preview = await runNativeFixture(t, TEST_DIR, { path, dryRun: true });
+  assert.equal(preview.success, true, preview.errors.join("\n"));
+  assert.deepEqual(preview.appliedOverrides, { "g:a": "1" });
+  assert.equal(existsSync(join(TEST_DIR, ".pastoralistrc")), false);
+});
+
+test("gradle: npm and uv keep their default inputs and ledgers", async (t) => {
+  const web = createFixture("web", singleOverrideManifest);
+  const uv = createUvFixture();
+  const verify = async (root: string, expected: Record<string, string>) => {
+    const path = "build.gradle";
+    writeFileSync(join(root, path), "resolutionStrategy.force 'g:a:1'");
+    const implicit = await runNativeFixture(t, root);
+    assert.deepEqual(implicit.appliedOverrides, expected);
+    const target = join(root, ".pastoralistrc");
+    const saved = existsSync(target) ? readFileSync(target, "utf8") : undefined;
+    const preview = await runNativeFixture(t, root, { path, dryRun: true });
+    assert.deepEqual(preview.appliedOverrides, { "g:a": "1" });
+    const result = await runNativeFixture(t, root, { path });
+    assert.equal(result.success, false);
+    assert.match(result.errors.join("\n"), /Gradle tracking would share/);
+    assert.equal(existsSync(target) ? readFileSync(target, "utf8") : undefined, saved);
+  };
+  await verify(dirname(web), { lodash: "4.17.21" });
+  await verify(uv.root, { urllib3: "==2.8.0" });
+});
+
+const createGradleProject = () => {
+  const settings = 'rootProject.name = "sample"\ninclude(":app", ":server")';
+  const root = 'configurations.all { resolutionStrategy.force("g:a:1") }';
+  const app = [
+    "configurations.all { resolutionStrategy.force 'g:b:2' }",
+    "dependencies { implementation 'g:a:2'; implementation 'g:b:3'",
+    "  constraints { testImplementation 'g:c:4' } }",
+  ].join("\n");
+  mkdirSync(join(TEST_DIR, "app"));
+  mkdirSync(join(TEST_DIR, "server"));
+  writeFileSync(join(TEST_DIR, "settings.gradle.kts"), settings);
+  writeFileSync(join(TEST_DIR, "build.gradle.kts"), root);
+  writeFileSync(join(TEST_DIR, "app/build.gradle"), app);
+  writeFileSync(join(TEST_DIR, "server/build.gradle"), "dependencies { implementation 'g:b:3' }");
+  const target = join(TEST_DIR, ".pastoralistrc");
+  const fixture = { root, app, target };
+  return fixture;
+};
+
+test("gradle: root and child declarations stay with their owning projects", async (t) => {
+  const { root, app, target } = createGradleProject();
+  const result = await runNativeFixture(t, TEST_DIR, { path: "settings.gradle.kts" });
+  assert.equal(result.success, true, result.errors.join("\n"));
+  assert.deepEqual(result.appliedOverrides, { "g:a": "1" });
+  const [parent, child, constraint] = result.nativeDeclarations!;
+  const saved = readFileSync(target, "utf8");
+  const { appendix } = JSON.parse(saved);
+  assert.deepEqual(Object.keys(appendix[parent.key].dependents), ["sample"]);
+  assert.match(appendix[parent.key].dependents.sample, /dependency usage unknown/);
+  assert.deepEqual(appendix[child.key].dependents, { app: "g:b@3" });
+  assert.match(appendix[constraint.key].dependents.app, /dependency usage unknown/);
+  const refresh = await runNativeFixture(t, TEST_DIR, { path: "build.gradle.kts" });
+  assert.equal(refresh.success, true, refresh.errors.join("\n"));
+  assert.equal(readFileSync(target, "utf8"), saved);
+  assert.equal(readFileSync(join(TEST_DIR, "build.gradle.kts"), "utf8"), root);
+  assert.equal(readFileSync(join(TEST_DIR, "app/build.gradle"), "utf8"), app);
+});
+
+test("gradle: the ledger keeps the configured platform version across an unresolved edit", async (t) => {
+  const path = "build.gradle.kts";
+  const file = join(TEST_DIR, path);
+  const target = join(TEST_DIR, ".pastoralistrc");
+  const platform = 'platform("g:bom:1") { version { strictly("2") } }';
+  const script = "dependencies { implementation(" + platform + ") }";
+  writeFileSync(file, script);
+  const first = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(first.success, true, first.errors.join("\n"));
+  const [entry] = first.nativeDeclarations!;
+  assert.equal(entry.value, "2");
+  const saved = readFileSync(target, "utf8");
+  assert.equal(JSON.parse(saved).appendix[entry.key].native.value, "2");
+  writeFileSync(file, script.replace('"2"', "missing"));
+  const failed = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(failed.success, false);
+  assert.equal(readFileSync(target, "utf8"), saved);
+});
+
+test("gradle: forces only claim direct usage in the matching configuration", async (t) => {
+  const path = "settings.gradle.kts";
+  const script = [
+    'dependencies { implementation("g:a:3"); add("other", "g:a:4") }',
+    'configurations.named("implementation") { resolutionStrategy.force("g:a:1") }',
+    'configurations.named("testImplementation") { resolutionStrategy.force("g:a:1") }',
+    'configurations.named("other") { resolutionStrategy.force("g:a:2") }',
+  ].join("\n");
+  writeFileSync(join(TEST_DIR, path), 'rootProject.name = "sample"');
+  writeFileSync(join(TEST_DIR, "build.gradle.kts"), script);
+  const result = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(result.success, true, result.errors.join("\n"));
+  assert.deepEqual(result.appliedOverrides, {});
+  const [main, testOnly, other] = result.nativeDeclarations!;
+  const { appendix } = JSON.parse(readFileSync(join(TEST_DIR, ".pastoralistrc"), "utf8"));
+  assert.deepEqual(appendix[main.key].dependents, { sample: "g:a@3" });
+  assert.match(appendix[testOnly.key].dependents.sample, /dependency usage unknown/);
+  assert.deepEqual(appendix[other.key].dependents, { sample: "g:a@4" });
+});
+
+test("gradle: strict versions keep separate usage for each configuration", async (t) => {
+  const path = "build.gradle.kts";
+  const script = [
+    "dependencies {",
+    '  implementation("g:a:1!!")',
+    '  testImplementation("g:a:2!!")',
+    '  add("custom", "g:a") { version { strictly("1") } }',
+    "}",
+  ].join("\n");
+  writeFileSync(join(TEST_DIR, "settings.gradle.kts"), 'rootProject.name = "sample"');
+  writeFileSync(join(TEST_DIR, path), script);
+  const result = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(result.success, true, result.errors.join("\n"));
+  assert.deepEqual(result.appliedOverrides, {});
+  const [main, testOnly, custom] = result.nativeDeclarations!;
+  const { appendix } = JSON.parse(readFileSync(join(TEST_DIR, ".pastoralistrc"), "utf8"));
+  assert.deepEqual(appendix[main.key].dependents, { sample: "g:a@1" });
+  assert.deepEqual(appendix[testOnly.key].dependents, { sample: "g:a@2" });
+  assert.deepEqual(appendix[custom.key].dependents, { sample: "g:a@1" });
+});
+
+test("gradle: a quoted configuration records the chained version in the ledger", async (t) => {
+  const path = "build.gradle.kts";
+  const script = 'dependencies { "tools"("g:a:1") {}.version { strictly("2") } }';
+  writeFileSync(join(TEST_DIR, "settings.gradle.kts"), 'rootProject.name = "sample"');
+  writeFileSync(join(TEST_DIR, path), script);
+  const result = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(result.success, true, result.errors.join("\n"));
+  assert.equal(result.overrideCount, 1);
+  const [strict] = result.nativeDeclarations!;
+  const { appendix } = JSON.parse(readFileSync(join(TEST_DIR, ".pastoralistrc"), "utf8"));
+  assert.deepEqual(appendix[strict.key].dependents, { sample: "g:a@2" });
+});
+
+test("gradle: moving a force to an applied script preserves saved notes", async (t) => {
+  const path = "build.gradle";
+  const target = join(TEST_DIR, ".pastoralistrc");
+  const force = "configurations.all { resolutionStrategy.force 'g:a:1' }";
+  writeFileSync(join(TEST_DIR, path), force);
+  const first = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(first.success, true, first.errors.join("\n"));
+  const config = JSON.parse(readFileSync(target, "utf8"));
+  const [entry] = first.nativeDeclarations!;
+  config.appendix[entry.key].ledger.description = "Keep until upstream upgrades";
+  const saved = JSON.stringify(config);
+  writeFileSync(target, saved);
+  writeFileSync(join(TEST_DIR, "overrides.gradle"), force);
+  writeFileSync(join(TEST_DIR, path), "apply from: 'overrides.gradle'");
+  const result = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(result.success, false);
+  assert.match(result.errors.join("\n"), /Unsupported Gradle script/);
+  assert.equal(readFileSync(target, "utf8"), saved);
+});
+
+test("gradle: inactive settings cannot redirect a saved project to another build", async (t) => {
+  const { target } = createGradleProject();
+  const path = "settings.gradle.kts";
+  const first = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(first.success, true, first.errors.join("\n"));
+  const saved = readFileSync(target, "utf8");
+  const settings = readFileSync(join(TEST_DIR, path), "utf8");
+  mkdirSync(join(TEST_DIR, "alternate"));
+  writeFileSync(join(TEST_DIR, "alternate/build.gradle"), "resolutionStrategy.force 'g:wrong:9'");
+  const inactive = 'if (false) { project(":app").projectDir = file("alternate") }';
+  writeFileSync(join(TEST_DIR, path), `${settings}\n${inactive}`);
+  const result = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(result.success, false);
+  assert.match(result.errors.join("\n"), /Unsupported Gradle/);
+  assert.equal(readFileSync(target, "utf8"), saved);
+});
+
+test("gradle: conditional forces and custom build files leave a saved ledger intact", async (t) => {
+  const { root, target } = createGradleProject();
+  const path = "settings.gradle.kts";
+  const first = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(first.success, true, first.errors.join("\n"));
+  const saved = readFileSync(target, "utf8");
+  writeFileSync(join(TEST_DIR, "build.gradle.kts"), `if (false) { ${root} }`);
+  const conditional = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(conditional.success, false);
+  assert.equal(readFileSync(target, "utf8"), saved);
+  writeFileSync(join(TEST_DIR, "build.gradle.kts"), root);
+  writeFileSync(join(TEST_DIR, path), 'rootProject.buildFileName = "custom.gradle.kts"');
+  const renamed = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(renamed.success, false);
+  assert.equal(readFileSync(target, "utf8"), saved);
+});
+
+test("gradle: incomplete settings expressions cannot replace a ledger with another build", async (t) => {
+  const { target } = createGradleProject();
+  const path = "settings.gradle.kts";
+  const first = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(first.success, true, first.errors.join("\n"));
+  const saved = readFileSync(target, "utf8");
+  mkdirSync(join(TEST_DIR, "modules/app"), { recursive: true });
+  writeFileSync(join(TEST_DIR, "modules/build.gradle"), "resolutionStrategy.force 'g:wrong:1'");
+  writeFileSync(join(TEST_DIR, "modules/app/build.gradle"), "resolutionStrategy.force 'g:app:2'");
+  const mapping = 'project(":app").projectDir = file("modules").resolve("app")';
+  writeFileSync(join(TEST_DIR, path), 'include(":app")\n' + mapping);
+  const result = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(result.success, false);
+  assert.match(result.errors.join("\n"), /Gradle/);
+  assert.equal(readFileSync(target, "utf8"), saved);
+});
+
+test("gradle: switching or removing the root build releases obsolete declarations", async (t) => {
+  const { target } = createGradleProject();
+  const scan = async () => {
+    const result = await runNativeFixture(t, TEST_DIR, { path: "settings.gradle.kts" });
+    assert.equal(result.success, true, result.errors.join("\n"));
+    const { appendix } = JSON.parse(readFileSync(target, "utf8"));
+    const keys = result.nativeDeclarations!.map((declaration) => declaration.key);
+    assert.deepEqual(Object.keys(appendix).toSorted(), keys.toSorted());
+  };
+  await scan();
+  rmSync(join(TEST_DIR, "build.gradle.kts"));
+  writeFileSync(join(TEST_DIR, "app/build.gradle"), "resolutionStrategy.force 'g:b:4'");
+  await scan();
+  writeFileSync(join(TEST_DIR, "build.gradle"), "resolutionStrategy.force 'g:c:1'");
+  writeFileSync(join(TEST_DIR, "app/build.gradle"), "");
+  await scan();
+  rmSync(join(TEST_DIR, "build.gradle"));
+  writeFileSync(join(TEST_DIR, "build.gradle.kts"), 'resolutionStrategy.force("g:d:2")');
+  await scan();
+});
+
+test("gradle: an old build filename cannot keep a removed override alive", async (t) => {
+  const { target } = createGradleProject();
+  const path = "settings.gradle.kts";
+  const first = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(first.success, true, first.errors.join("\n"));
+  const saved = JSON.parse(readFileSync(target, "utf8"));
+  const [, child] = first.nativeDeclarations!;
+  saved.appendix[child.key].native.inputs = ["settings.gradle", "build.gradle"];
+  writeFileSync(target, JSON.stringify(saved));
+  writeFileSync(join(TEST_DIR, "app/build.gradle"), "");
+  const next = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(next.success, true, next.errors.join("\n"));
+  const { appendix } = JSON.parse(readFileSync(target, "utf8"));
+  assert.equal(appendix[child.key], undefined);
+});
+
+test("gradle: the ledger records final strict usage and omits a disabled force", async (t) => {
+  const path = "build.gradle";
+  const script = [
+    "dependencies {",
+    "  implementation('g:a') { version { strictly '1'; strictly '2' } }",
+    "  implementation('g:b:1') { force = true; force = false }",
+    "}",
+  ].join("\n");
+  writeFileSync(join(TEST_DIR, "settings.gradle"), "rootProject.name = 'sample'");
+  writeFileSync(join(TEST_DIR, path), script);
+  const result = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(result.success, true, result.errors.join("\n"));
+  assert.equal(result.overrideCount, 1);
+  const [strict] = result.nativeDeclarations!;
+  const { appendix } = JSON.parse(readFileSync(join(TEST_DIR, ".pastoralistrc"), "utf8"));
+  assert.deepEqual(appendix[strict.key].dependents, { sample: "g:a@2" });
+});
+
+const checkGradleRewrite = async (t: TestContext, path: string, before: string, after: string) => {
+  const file = join(TEST_DIR, path);
+  const target = join(TEST_DIR, ".pastoralistrc");
+  writeFileSync(file, before);
+  const first = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(first.success, true, first.errors.join("\n"));
+  const [original] = first.nativeDeclarations!;
+  const config = JSON.parse(readFileSync(target, "utf8"));
+  config.appendix[original.key].ledger.description = "Keep until upstream upgrades";
+  writeFileSync(target, JSON.stringify(config));
+  writeFileSync(file, after);
+  const result = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(result.success, true, result.errors.join("\n"));
+  assert.deepEqual(result.nativeDeclarations, first.nativeDeclarations);
+  const { appendix } = JSON.parse(readFileSync(target, "utf8"));
+  assert.deepEqual(appendix, config.appendix);
+};
+
+test("gradle: rewriting a force as a chain preserves its key and saved notes", async (t) => {
+  const before = "dependencies { implementation('g:a:1') { force = true } }";
+  const after = "dependencies { implementation('g:a:1').setForce(true) }";
+  await checkGradleRewrite(t, "build.gradle", before, after);
+});
+
+test("gradle: rewriting a strict version with dependencies.add preserves its key and notes", async (t) => {
+  const before = 'dependencies { implementation("g:a:1!!") }';
+  const after = 'dependencies.add("implementation", "g:a:1!!")';
+  await checkGradleRewrite(t, "build.gradle.kts", before, after);
+});
+
+test("gradle: an unsupported version setter leaves the previous forced version intact", async (t) => {
+  const path = "build.gradle";
+  const file = join(TEST_DIR, path);
+  const target = join(TEST_DIR, ".pastoralistrc");
+  writeFileSync(file, "dependencies { implementation('g:a:3') { force = true } }");
+  const first = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(first.success, true, first.errors.join("\n"));
+  assert.equal(first.overrideCount, 1);
+  const saved = readFileSync(target, "utf8");
+  writeFileSync(file, "dependencies { implementation('g:a:1') { setVersion('2'); force = true } }");
+  const result = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(result.success, false);
+  assert.match(result.errors.join("\n"), /Unsupported Gradle dependency version setter/);
+  assert.equal(readFileSync(target, "utf8"), saved);
+});
+
+test("gradle: rejectAll after strictly stops the scan without overwriting saved notes", async (t) => {
+  const path = "build.gradle.kts";
+  const file = join(TEST_DIR, path);
+  const target = join(TEST_DIR, ".pastoralistrc");
+  writeFileSync(file, 'dependencies { implementation("g:a:3!!") }');
+  const first = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(first.success, true, first.errors.join("\n"));
+  const [entry] = first.nativeDeclarations!;
+  const config = JSON.parse(readFileSync(target, "utf8"));
+  config.appendix[entry.key].ledger.description = "Keep until upstream upgrades";
+  const saved = JSON.stringify(config);
+  writeFileSync(target, saved);
+  const script =
+    'dependencies { implementation("g:a") { version { strictly("1"); rejectAll() } } }';
+  writeFileSync(file, script);
+  const result = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(result.success, false);
+  assert.match(result.errors.join("\n"), /Unsupported Gradle rejectAll/);
+  assert.equal(readFileSync(target, "utf8"), saved);
+});
+
+test("gradle: replacing a strict version clears its entry and refreshes forced usage", async (t) => {
+  const path = "build.gradle.kts";
+  const file = join(TEST_DIR, path);
+  const first = 'dependencies { implementation("g:a:1!!") }';
+  const next = 'dependencies { implementation("g:a:1!!") { version { require("2") } } }';
+  const force = 'configurations.all { resolutionStrategy.force("g:a:3") }';
+  writeFileSync(join(TEST_DIR, "settings.gradle.kts"), 'rootProject.name = "sample"');
+  writeFileSync(file, `${first}\n${force}`);
+  const original = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(original.overrideCount, 2);
+  writeFileSync(file, `${next}\n${force}`);
+  const refreshed = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(refreshed.success, true, refreshed.errors.join("\n"));
+  const { appendix } = JSON.parse(readFileSync(join(TEST_DIR, ".pastoralistrc"), "utf8"));
+  const [strict, forced] = original.nativeDeclarations!;
+  assert.equal(appendix[strict.key], undefined);
+  assert.deepEqual(appendix[forced.key].dependents, { sample: "g:a@2" });
+});
+
+test("gradle: unresolved versions preserve the ledger and valid removals clear stale entries", async (t) => {
+  const { target } = createGradleProject();
+  const path = "build.gradle.kts";
+  const first = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(first.success, true, first.errors.join("\n"));
+  const saved = readFileSync(target, "utf8");
+  const environment = Object.assign({}, process.env, { ORG_GRADLE_PROJECT_missing: "9" });
+  t.mock.property(process, "env", environment);
+  writeFileSync(join(TEST_DIR, path), 'resolutionStrategy.force("g:a:$missing")');
+  const failed = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(failed.success, false);
+  assert.match(failed.errors.join("\n"), /Unresolved Gradle/);
+  assert.equal(readFileSync(target, "utf8"), saved);
+  writeFileSync(join(TEST_DIR, path), "");
+  const refresh = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(refresh.success, true, refresh.errors.join("\n"));
+  const { appendix } = JSON.parse(readFileSync(target, "utf8"));
+  assert.equal(appendix[first.nativeDeclarations![0].key], undefined);
+  assert.equal(Object.keys(appendix).length, 2);
+});
+
 test("maven: only an explicit pom.xml selects tracking and dry runs leave no ledger", async (t) => {
   const path = "pom.xml";
   writeFileSync(join(TEST_DIR, path), MAVEN_POM);

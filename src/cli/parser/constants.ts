@@ -55,7 +55,7 @@ Options:
   --debug                               Enable debug mode
   --dry-run                             Preview changes without writing project files
   --outputFormat <format>               Output format: text (default) or json
-  -p, --path <path>                     Select a manifest, requirements file, or Conda pins. Maven requires --path pom.xml
+  -p, --path <path>                     Select a manifest, requirements file, or Conda pins. Maven and Gradle require --path
   -d, --depPaths [paths...]             Specifies glob paths to package.jsons
   --ignore [paths...]                   Specifies glob paths to ignore
   -r, --root <root>                     Specifies a root path

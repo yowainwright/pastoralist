@@ -111,6 +111,7 @@ See the [Node.js API reference](https://jeffry.in/pastoralist/docs/api-reference
 | Pixi                       | PyPI dependency overrides in `pixi.toml` or `pyproject.toml`, scoped by environment/platform           |
 | Hatch                      | Environment sources and source inheritance; option overrides remain configuration                      |
 | Maven                      | Managed dependencies and imported BOMs in a selected `pom.xml`, its local parents and declared modules |
+| Gradle                     | Forces, strict versions, constraints, platforms and substitutions in Groovy and Kotlin builds          |
 
 Preview Python tracking:
 
@@ -133,6 +134,10 @@ Preview a Maven project and its declared modules with `pastoralist --path pom.xm
 To track just one child and its local parents, run
 `pastoralist --root . --path child/pom.xml --dry-run` from their common root.
 Maven tracking runs offline and requires an explicit path.
+
+Preview Gradle with `pastoralist --path settings.gradle.kts --dry-run`.
+You can also select `settings.gradle`, `build.gradle` or `build.gradle.kts`.
+Pastoralist reads local files without running Gradle.
 
 See the [package-manager reference](https://jeffry.in/pastoralist/docs/api-reference/#other-package-managers) for details.
 

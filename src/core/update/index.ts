@@ -230,7 +230,7 @@ const buildNativeDeclaration = (
   const key = nativeDeclarationKey(manager, declaration);
   const native = createNativeDeclaration(ctx, declaration, key);
   const { ecosystem } = declaration;
-  const entry = buildNativeEntry(ctx, declaration, graph);
+  const entry = buildNativeEntry(ctx, declaration, graph, key);
   const item = Object.assign({}, entry, { ecosystem, native });
   const result: [string, AppendixItem] = [key, item];
   return result;
@@ -240,9 +240,10 @@ const buildNativeEntry = (
   ctx: UpdateContext,
   declaration: EcosystemDeclaration,
   graph: RootDependencyContext,
+  key: string,
 ): AppendixItem => {
   if (declaration.ecosystem === "Maven") {
-    const entry = buildMavenEntry(ctx, declaration);
+    const entry = buildMavenEntry(ctx, declaration, key);
     return entry;
   }
   const { name, value } = declaration;
@@ -252,8 +253,7 @@ const buildNativeEntry = (
   return entry;
 };
 
-const buildMavenEntry = (ctx: UpdateContext, declaration: MavenDeclaration) => {
-  const id = nativeDeclarationKey("maven", declaration);
+const buildMavenEntry = (ctx: UpdateContext, declaration: MavenDeclaration, id: string) => {
   const owners = ctx.options.nativeProject?.declarationOwners?.get(id);
   const name = ctx.config?.name ?? "root";
   const dependencies = ctx.config?.dependencies ?? {};
@@ -485,13 +485,14 @@ const partitionNativeAppendix = (ctx: UpdateContext, fresh: Appendix) => {
   const selected: Appendix = {};
   const foreignAppendix: Appendix = {};
   const sources = nativeSourcePaths(ctx.options.nativeProject);
+  const perInput = ctx.options.nativeProject?.manager !== "gradle";
   Object.entries(ctx.existingAppendix ?? {}).forEach(([key, item]) => {
     const owned = ownsNativeEntry(ctx, item, fresh[key], sources);
     const missing = !Object.hasOwn(fresh, key);
     const release = owned && missing;
     const previous = release ? withoutNativeInput(ctx, item) : item;
-    const hasOwners = (previous.native?.inputs?.length ?? 0) > 0;
-    const shared = release && hasOwners;
+    const hasOwners = Boolean(previous.native?.inputs?.length);
+    const shared = release && perInput && hasOwners;
     const selectedOwner = owned && !shared;
     const target = selectedOwner ? selected : foreignAppendix;
     target[key] = selectedOwner ? item : previous;
@@ -611,6 +612,7 @@ const matchesNativeInput = (
   project: NativeProject,
   sources: Set<string>,
 ): boolean => {
+  if (project.manager === "gradle") return true;
   const inputs = native.inputs;
   const input = project.input;
   const knownInput = inputs !== undefined && input !== undefined;

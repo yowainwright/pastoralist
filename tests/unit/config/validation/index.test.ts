@@ -1024,6 +1024,25 @@ test("native provenance validates the Maven ecosystem and declaration kinds", ()
   assert.equal(safeValidateConfig(nativeProvenanceConfig(wrong, "Maven")), undefined);
 });
 
+test("Gradle accepts Maven substitutions and rejects pins or other ecosystems", () => {
+  const native = {
+    manager: "gradle",
+    name: "g:old",
+    value: "module:g:new:1",
+    kind: "source",
+    source: "build.gradle",
+    scope: "",
+    ecosystem: "Maven",
+  };
+  const config = nativeProvenanceConfig(native, "Maven");
+  assert.deepEqual(validateConfig(config), config);
+  const invalid = [{ manager: "maven" }, { ecosystem: "PyPI" }, { kind: "pin" }];
+  invalid.forEach((fields) => {
+    const item = Object.assign({}, native, fields);
+    assert.equal(safeValidateConfig(nativeProvenanceConfig(item, "Maven")), undefined);
+  });
+});
+
 test("native provenance rejects a non-string project root", () => {
   const native = Object.assign({}, nativeInputOwnership, { root: 42 });
   const config = nativeProvenanceConfig(native);

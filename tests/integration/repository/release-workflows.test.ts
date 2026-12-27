@@ -8,6 +8,21 @@ import { join, resolve } from "node:path";
 
 const cases = [
   {
+    name: "checks the full PR commit range for AI attribution without the synthetic merge",
+    run: () => {
+      const workflow = readWorkflow("ci.yml");
+      const job = workflow.match(/^  commit-attribution:\n(?: {4}.*\n|\n)+/m)?.[0];
+      assert.ok(job, "Missing commit-attribution check");
+      assertContainsText(job, "fetch-depth: 0");
+      assertContainsText(job, "persist-credentials: false");
+      assertContainsText(job, "BASE_SHA: ${{ github.event.pull_request.base.sha }}");
+      assertContainsText(job, "HEAD_SHA: ${{ github.event.pull_request.head.sha }}");
+      assertContainsText(job, "shell: bash");
+      assertContainsText(job, '"$BASE_SHA..$HEAD_SHA" -- |');
+      assertContainsText(job, "node scripts/setup/commit-attribution.ts --history");
+    },
+  },
+  {
     name: "uses the established external-test dispatch credential and event",
     run: () => {
       const workflow = readWorkflow("test-release.yml");

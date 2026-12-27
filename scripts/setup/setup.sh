@@ -109,10 +109,40 @@ write_agents_file() {
 
 Never run git add, git commit, or git push.
 Generate commit messages only.
+Leave commits to the user. Never list AI agents as authors, committers or co-authors. Omit AI-generated credit lines from suggested messages. Never bypass the hook or misrepresent authorship.
 
 ## Change Approval
 
 Ask before writing files. Reading files and running checks is fine.
+
+## Evidence and Disagreement
+
+- State the expected behavior. Work in small steps and verify each one before building on it.
+- Look for evidence that could disprove your conclusion. If you disagree, say why and cite the evidence.
+- Challenge testable claims from either of us with a minimal runnable counterexample in `$PWD/tmp/`. Share the command, expected result, and actual result. Say when you cannot reproduce it.
+- Correct unsupported claims immediately. Explain what you got wrong, what changed your assessment, and which decisions it affects.
+- Report what you verified and what remains unverified. Flag assumptions before the user relies on them.
+- Never report a check as passing without seeing its result. Name the checks you ran and disclose failures, skips, and exclusions.
+
+## Test-Driven Development (TDD)
+
+- Before changing behavior, name one observable result and the smallest input that demonstrates it.
+- **Red.** Add one test through the public interface. Run it against the unchanged implementation. Confirm it fails for the expected reason. If it passes, check the premise and the assertion before editing production code.
+- **Green.** Make the smallest change that satisfies the requirement. Run the same test unchanged. If it still fails, keep the test and report the gap.
+- **Refactor.** Simplify only after the test passes. Rerun it and the related tests before starting the next behavior.
+
+## Proof of Behavior
+
+- Prove the result through the public interface. Record the input, command, expected result, actual result and evidence location. Identify the revision and any local changes.
+- For a write, inspect the saved file, repeat the run and check unrelated entries and notes. Verify that previews and rejected inputs leave files unchanged.
+- For package manager behavior, compare the same fixture with the real tool in a pinned Docker image. Report which versions and cases you checked. Distinguish native output from a mock or a parser test.
+- A passing suite alone cannot establish feature parity. Map each claimed behavior to a check. Report missing evidence and incomplete work before the user relies on it.
+
+## Test Integrity
+
+- Never delete, skip, exclude, or weaken tests to make a change pass. Get explicit approval before changing expected behavior.
+- Preserve failing tests that capture intended behavior. Report the failing case and mark the implementation incomplete.
+- When splitting or rewriting a feature, compare against the original tests. Account for each behavior and flag missing coverage before claiming parity.
 
 ## Code Style
 
@@ -133,7 +163,7 @@ Ask before writing files. Reading files and running checks is fine.
 - Extend the matching test file. Put scenario names in test cases, never in additional filenames such as `patches-pnpm.test.ts` or `onboarding-flow.test.ts`. Never create a source file just to satisfy a test filename.
 - Tests spanning multiple modules or repository configuration belong in integration tests.
 - A missing source counterpart must be a blocking fs-lint error. src-lint checks import boundaries; it does not replace this path check.
-- Run `pnpm run lint:paths` before adding tests. The full lint command and CI must run this check. Install an fs-lint build that supports counterpart rules.
+- Run `pnpm run lint:paths` before adding tests. The full lint command and CI must run this check. The command installs the pinned fs-lint automatically. Use `pnpm run setup:tools` to install all lint tools.
 
 ## Commands
 
@@ -164,6 +194,7 @@ write_claude_file() {
 # Pastoralist Agent Instructions
 
 See AGENTS.md for the shared local agent guidance.
+Leave commits to the user. Never list AI agents as authors, committers or co-authors. Omit AI-generated credit lines from suggested messages. Never bypass the hook or misrepresent authorship.
 EOF
 }
 
@@ -400,6 +431,7 @@ setup_postinstall_hook() {
 run_bootstrap() {
   pnpm install
   pnpm --dir app install
+  pnpm run setup:tools
   pnpm run build
   pnpm run test:unit
   echo "Setup complete. Run pnpm run dev:link to use pastoralist globally."

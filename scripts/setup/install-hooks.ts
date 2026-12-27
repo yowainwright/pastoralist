@@ -23,10 +23,17 @@ else
 fi
 `;
 
+const checkerPath = new URL("./commit-attribution.mjs", import.meta.url);
+const checker = readFileSync(checkerPath, "utf8");
+
 const COMMIT_MSG = `#!/bin/sh
 # ${MANAGED_HOOK_MARKER}
 
 commit_msg_file=$1
+node --input-type=module - --message "$commit_msg_file" <<'PASTORALIST_CHECK' || exit 1
+${checker}
+PASTORALIST_CHECK
+
 commit_msg=$(head -n 1 "$commit_msg_file")
 
 merge_message_pattern='^Merge (branch(es)?|remote-tracking branch(es)?|tag(s)?|commit(s)?|pull request) .+'

@@ -163,7 +163,7 @@ Ask before writing files. Reading files and running checks is fine.
 - Extend the matching test file. Put scenario names in test cases, never in additional filenames such as `patches-pnpm.test.ts` or `onboarding-flow.test.ts`. Never create a source file just to satisfy a test filename.
 - Tests spanning multiple modules or repository configuration belong in integration tests.
 - A missing source counterpart must be a blocking fs-lint error. src-lint checks import boundaries; it does not replace this path check.
-- Run `pnpm run lint:paths` before adding tests. The full lint command and CI must run this check. Install an fs-lint build that supports counterpart rules.
+- Run `pnpm run lint:paths` before adding tests. The full lint command and CI must run this check. The command installs the pinned fs-lint automatically. Use `pnpm run setup:tools` to install all lint tools.
 
 ## Commands
 
@@ -431,6 +431,7 @@ setup_postinstall_hook() {
 run_bootstrap() {
   pnpm install
   pnpm --dir app install
+  pnpm run setup:tools
   pnpm run build
   pnpm run test:unit
   echo "Setup complete. Run pnpm run dev:link to use pastoralist globally."

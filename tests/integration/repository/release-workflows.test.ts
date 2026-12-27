@@ -19,7 +19,7 @@ const cases = [
       assertContainsText(job, "HEAD_SHA: ${{ github.event.pull_request.head.sha }}");
       assertContainsText(job, "shell: bash");
       assertContainsText(job, '"$BASE_SHA..$HEAD_SHA" -- |');
-      assertContainsText(job, "node scripts/setup/commit-attribution.mjs --history");
+      assertContainsText(job, "node scripts/setup/commit-attribution.ts --history");
     },
   },
   {

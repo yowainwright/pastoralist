@@ -4,20 +4,23 @@ Start with one behavior a user can observe. Describe the input, the result you e
 
 ## Set up locally
 
-Use Node 26 for development and the pnpm version pinned in [package.json](../package.json). From the repository root, install dependencies and check the test layout.
+Use Node 26 and the pnpm version pinned in [package.json](../package.json). From the repository root, run
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm run lint:paths
+pnpm run setup
 ```
 
-The path check uses a build of `fs-lint` with counterpart rules. [CI](workflows/ci.yml) pins the version. Run this check before adding tests.
+This installs the root and docs dependencies, sets up the lint tools, builds Pastoralist and runs unit tests.
+
+After `pnpm install`, run `pnpm run setup:tools` to install just the lint tools. The [installer](../scripts/lint/tools.ts) downloads [pinned releases](../scripts/lint/tools.json) of fs-lint, ShellCheck, shfmt and shellcheck-legibility for macOS and Linux on x64 and ARM64. The first install needs network access and `tar` with gzip support. On Linux, fs-lint requires glibc 2.34 or newer. The installer verifies SHA-256 checksums and keeps each platform’s binaries in `.cache/lint-tools/<os>-<arch>/`.
+
+Run `pnpm run lint:paths` before adding tests. It sets up fs-lint automatically. Write Node scripts under `scripts/` in TypeScript. The path check rejects `.mjs` files there. `pnpm run lint:shell` sets up the three shell tools. Both checks reuse verified files offline.
 
 ## Commit authorship
 
 Review the changes and make your own commits. Keep human co-authors. Leave AI agents out of author, committer and co-author fields and omit generated credit lines such as `Generated with Claude Code`. You can discuss tools in the subject or body. Dependabot and GitHub Actions are allowed.
 
-The [commit check](../scripts/setup/commit-attribution.mjs) recognizes known names, email addresses and credit lines. It cannot identify who operated Git under a human identity. It rejects matching commits without editing the message. Run `pnpm exec jiti scripts/setup/install-hooks.ts` to refresh the managed hooks. The [PR check](workflows/ci.yml) examines every commit introduced by a pull request targeting `main`.
+The [commit check](../scripts/setup/commit-attribution.ts) recognizes known names, email addresses and credit lines. It cannot identify who operated Git under a human identity. It rejects matching commits without editing the message. Run `pnpm exec jiti scripts/setup/install-hooks.ts` to refresh the managed hooks. The [PR check](workflows/ci.yml) examines every commit introduced by a pull request targeting `main`.
 
 ## Use test-driven development (TDD)
 

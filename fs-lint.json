@@ -2,7 +2,7 @@
   "version": 1,
   "newFiles": {
     "default": "allow",
-    "allow": ["!app/src/**.test.ts", "app/src/**/__tests__/index.test.ts"]
+    "allow": ["!scripts/**.mjs", "!app/src/**.test.ts", "app/src/**/__tests__/index.test.ts"]
   },
   "counterparts": [
     { "from": "tests/unit/**.test.ts", "to": "src/**.ts" },

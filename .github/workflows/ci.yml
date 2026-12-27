@@ -31,7 +31,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           git log -z --no-show-signature '--format=%H%n%an <%ae>%n%cn <%ce>%n%B' "$BASE_SHA..$HEAD_SHA" -- |
-            node scripts/setup/commit-attribution.mjs --history
+            node scripts/setup/commit-attribution.ts --history
 
   shell-lint:
     runs-on: ubuntu-latest
@@ -60,31 +60,6 @@ jobs:
           path: .turbo/cache
           key: ${{ runner.os }}-shell-lint-${{ github.sha }}
           restore-keys: ${{ runner.os }}-shell-lint-
-
-      - name: Install ShellCheck
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes shellcheck
-
-      - name: Install shfmt
-        run: |
-          mkdir -p .cache/shfmt
-          curl --fail --silent --show-error --location \
-            https://github.com/mvdan/sh/releases/download/v3.14.0/shfmt_v3.14.0_linux_amd64 \
-            --output .cache/shfmt/shfmt
-          echo 'fe42021c7272ef2d67ea36cbc3031683c625d0badec733ef3a57b567246a0b66  .cache/shfmt/shfmt' | sha256sum --check
-          chmod +x .cache/shfmt/shfmt
-          echo "$GITHUB_WORKSPACE/.cache/shfmt" >> "$GITHUB_PATH"
-
-      - name: Install shellcheck-legibility
-        run: |
-          mkdir -p .cache/shellcheck-legibility
-          curl --fail --silent --show-error --location \
-            https://github.com/yowainwright/shellcheck_legibility/releases/download/v0.2.4/shellcheck-legibility-linux-amd64.tar.gz \
-            --output .cache/shellcheck-legibility/tool.tar.gz
-          echo '4c65e9b4c365fbd903679d124b46f9f51ef155f11eb19e0585b7995a55a38e33  .cache/shellcheck-legibility/tool.tar.gz' | sha256sum --check
-          tar -xzf .cache/shellcheck-legibility/tool.tar.gz -C .cache/shellcheck-legibility
-          echo "$GITHUB_WORKSPACE/.cache/shellcheck-legibility" >> "$GITHUB_PATH"
 
       - name: Lint shell scripts
         run: pnpm run lint:shell
@@ -135,18 +110,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Check test manifest policy
         run: pnpm run check:test-manifests
-      - name: Checkout fs-lint v0.4.0
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
-        with:
-          repository: yowainwright/fs-lint
-          ref: 84d3a7db329e9c0001898e563b87e32ae82c00f5
-          path: .cache/fs-lint/source
-          persist-credentials: false
-      - name: Build fs-lint
-        run: |
-          cmake -S .cache/fs-lint/source -B .cache/fs-lint/build \
-            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
-          cmake --build .cache/fs-lint/build --parallel
       - name: Lint unit test paths
         run: pnpm run lint:paths
       - name: Restore build and test cache

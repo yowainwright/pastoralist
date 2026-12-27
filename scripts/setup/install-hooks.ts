@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
+import typescript from "typescript5";
 
 const HOOKS_DIR = ".git/hooks";
 const MANAGED_HOOK_MARKER = "pastoralist-managed-hook";
@@ -23,8 +24,12 @@ else
 fi
 `;
 
-const checkerPath = new URL("./commit-attribution.mjs", import.meta.url);
-const checker = readFileSync(checkerPath, "utf8");
+const checkerPath = new URL("./commit-attribution.ts", import.meta.url);
+const checkerSource = readFileSync(checkerPath, "utf8");
+const { ESNext: moduleKind } = typescript.ModuleKind;
+const { ES2022: target } = typescript.ScriptTarget;
+const compilerOptions = { module: moduleKind, target };
+const { outputText: checker } = typescript.transpileModule(checkerSource, { compilerOptions });
 
 const COMMIT_MSG = `#!/bin/sh
 # ${MANAGED_HOOK_MARKER}

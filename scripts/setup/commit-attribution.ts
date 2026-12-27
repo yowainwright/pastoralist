@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
+type Violation = "AI author" | "AI committer" | "AI co-author" | "AI credit";
+
 const agentNames = new Set([
   "claude",
   "claude code",
@@ -38,7 +40,7 @@ const agentEmails = new Set([
   "gemini-cli@google.com",
 ]);
 
-const isAgentName = (name) => {
+const isAgentName = (name: string): boolean => {
   const plain = name.toLowerCase().replace(/\[bot\]$/, "");
   const normalized = plain.trim().replace(/[\s_-]+/g, " ");
   const model = /^claude (?:opus|sonnet|haiku)\b/.test(normalized);
@@ -46,7 +48,7 @@ const isAgentName = (name) => {
   return known;
 };
 
-const isAgentEmail = (email) => {
+const isAgentEmail = (email: string): boolean => {
   const address = email.toLowerCase();
   if (agentEmails.has(address)) return true;
   const [user, domain] = address.split("@");
@@ -55,15 +57,16 @@ const isAgentEmail = (email) => {
   return known;
 };
 
-const isAgent = (identity) => {
+const isAgent = (identity: string): boolean => {
   const [name, email = ""] = identity.split(/[<>]/);
   const known = isAgentName(name.trim()) || isAgentEmail(email.trim());
   return known;
 };
 
-const credit = /^(?:generated|made|assisted|written|created|authored)[ -](?:with|by)\s*:?\s+(.+)$/i;
+const credit =
+  /^(?:ai[ -])?(?:generated|made|assisted|written|created|authored)[ -](?:with|by)(?:\s*:\s*|\s+)(.+)$/i;
 
-const checkLine = (line) => {
+const checkLine = (line: string): Violation | undefined => {
   const content = line.trim().replace(/^\u{1f916}\ufe0f?\s*/u, "");
   const coauthor = /^co-authored-by\s*:\s*(.+)$/i.exec(content);
   const agentCoauthor = coauthor && isAgent(coauthor[1]);
@@ -75,28 +78,30 @@ const checkLine = (line) => {
   const tool = label.replace(/^\[(.+)\]$/, "$1").replace(/\.$/, "");
   const agentCredit = isAgent(tool) || /^ai$/i.test(tool);
   if (agentCredit) return "AI credit";
+  return undefined;
 };
 
-const checkMessage = (message) => {
+const checkMessage = (message: string): Violation | undefined => {
   for (const line of message.split(/\r?\n/)) {
     const violation = checkLine(line);
     if (violation) return violation;
   }
+  return undefined;
 };
 
-const checkCommit = (author, committer, message) => {
+const checkCommit = (author: string, committer: string, message: string): Violation | undefined => {
   if (isAgent(author)) return "AI author";
   if (isAgent(committer)) return "AI committer";
   const violation = checkMessage(message);
   return violation;
 };
 
-const reject = (message) => {
+const reject = (message: string): void => {
   process.stderr.write(message + "\n");
   process.exitCode = 1;
 };
 
-const checkRecord = (record) => {
+const checkRecord = (record: string): void => {
   const [sha, author, committer, ...body] = record.split("\n");
   const valid = /^[a-f0-9]{40}$/.test(sha) && author && committer;
   if (!valid) {
@@ -107,7 +112,7 @@ const checkRecord = (record) => {
   if (violation) reject("Commit " + sha.slice(0, 12) + " rejected. " + violation + " detected.");
 };
 
-const checkHistory = () => {
+const checkHistory = (): void => {
   const input = readFileSync(0, "utf8");
   if (!input.endsWith("\0")) {
     reject("Invalid Git history stream.");
@@ -117,7 +122,7 @@ const checkHistory = () => {
   records.forEach(checkRecord);
 };
 
-const checkPending = (path) => {
+const checkPending = (path: string): void => {
   const author = execFileSync("git", ["var", "GIT_AUTHOR_IDENT"], { encoding: "utf8" });
   const committer = execFileSync("git", ["var", "GIT_COMMITTER_IDENT"], { encoding: "utf8" });
   const violation = checkCommit(author, committer, readFileSync(path, "utf8"));

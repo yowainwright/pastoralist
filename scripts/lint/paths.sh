@@ -2,13 +2,11 @@
 set -eu
 
 main() {
-  if [ -x .cache/fs-lint/build/fs-lint ]; then
-    find tests/unit app/tests/unit app/src -type f -name '*.test.ts' \
-      -exec .cache/fs-lint/build/fs-lint check -- {} +
-    return
-  fi
+  tools=$(jiti scripts/lint/tools.ts paths)
   find tests/unit app/tests/unit app/src -type f -name '*.test.ts' \
-    -exec fs-lint check -- {} +
+    -exec "$tools/fs-lint" check -- {} +
+  find scripts -type f -name '*.mjs' \
+    -exec "$tools/fs-lint" check -- {} +
 }
 
 main "$@"

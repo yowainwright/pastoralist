@@ -7,11 +7,11 @@ import type {
   DependencyTracking,
 } from "../core/dep-tracker";
 
-export type NativeManager = PythonManager | "maven" | "gradle";
+export type NativeManager = PythonManager | "maven";
 export type MavenDeclaration = {
   name: string;
   value: string;
-  kind: "override" | "constraint" | "source";
+  kind: "override" | "constraint";
   source: string;
   scope: string;
   ecosystem: "Maven";
@@ -23,17 +23,13 @@ export type NativeDeclaration = EcosystemDeclaration & {
   inputs?: string[];
 };
 
-export type DeclarationOwner = DependencyManifest & {
-  requestedVersions?: ReadonlyMap<string, readonly string[]>;
-};
-
 export type NativeProject = {
   manager: NativeManager;
   tracking: DependencyTracking;
   packageCount: number;
   declarations?: EcosystemDeclaration[];
   manifests?: DependencyManifest[];
-  declarationOwners?: ReadonlyMap<string, ReadonlySet<DeclarationOwner>>;
+  declarationOwners?: ReadonlyMap<string, ReadonlySet<DependencyManifest>>;
   root?: string;
   sources?: string[];
   input?: string;

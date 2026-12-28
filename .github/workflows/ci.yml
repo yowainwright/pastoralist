@@ -225,7 +225,6 @@ jobs:
             sveltekit2,
             python,
             maven,
-            gradle,
             pdm,
             pip,
             conda,

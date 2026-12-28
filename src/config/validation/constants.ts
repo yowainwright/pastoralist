@@ -68,7 +68,6 @@ export const NATIVE_DECLARATION_MANAGERS = new Set([
   "pipenv",
   "hatch",
   "maven",
-  "gradle",
 ]);
 
 export const NATIVE_DECLARATION_KINDS = new Set(["override", "constraint", "pin", "source"]);

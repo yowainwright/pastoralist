@@ -17,7 +17,6 @@ import { logger } from "../../observability";
 import { mavenDependencyKey } from "../../mgrs/java/maven";
 import { assertNativeTrackingOptions, nativeDeclarationKey } from "../../mgrs/utils";
 import type {
-  DeclarationOwner,
   EcosystemDeclaration,
   MavenDeclaration,
   NativeDeclaration,
@@ -231,7 +230,7 @@ const buildNativeDeclaration = (
   const key = nativeDeclarationKey(manager, declaration);
   const native = createNativeDeclaration(ctx, declaration, key);
   const { ecosystem } = declaration;
-  const entry = buildNativeEntry(ctx, declaration, graph, key);
+  const entry = buildNativeEntry(ctx, declaration, graph);
   const item = Object.assign({}, entry, { ecosystem, native });
   const result: [string, AppendixItem] = [key, item];
   return result;
@@ -241,10 +240,9 @@ const buildNativeEntry = (
   ctx: UpdateContext,
   declaration: EcosystemDeclaration,
   graph: RootDependencyContext,
-  key: string,
 ): AppendixItem => {
   if (declaration.ecosystem === "Maven") {
-    const entry = buildMavenEntry(ctx, declaration, key);
+    const entry = buildMavenEntry(ctx, declaration);
     return entry;
   }
   const { name, value } = declaration;
@@ -254,31 +252,29 @@ const buildNativeEntry = (
   return entry;
 };
 
-const buildMavenEntry = (ctx: UpdateContext, declaration: MavenDeclaration, id: string) => {
+const buildMavenEntry = (ctx: UpdateContext, declaration: MavenDeclaration) => {
+  const id = nativeDeclarationKey("maven", declaration);
   const owners = ctx.options.nativeProject?.declarationOwners?.get(id);
   const name = ctx.config?.name ?? "root";
   const dependencies = ctx.config?.dependencies ?? {};
-  const { path } = ctx;
-  const manifests = owners ? Array.from(owners) : [{ path, name, dependencies }];
+  const manifests = owners ? Array.from(owners) : [{ name, dependencies }];
   const dependents = mavenDependents(declaration, manifests);
   const entry = buildAppendixItem(dependents, undefined, undefined, {}, ctx.options.addedDate);
   return entry;
 };
 
-const directRequests = (owner: DeclarationOwner, key: string, name: string) => {
-  const versions = owner.requestedVersions?.get(key) ?? [owner.dependencies[key]];
-  const requests = versions.map((version) => `${name}@${version}`).join(", ");
-  return requests;
-};
-
-const mavenDependents = (declaration: MavenDeclaration, manifests: DeclarationOwner[]) => {
+const mavenDependents = (
+  declaration: MavenDeclaration,
+  manifests: Pick<DependencyManifest, "name" | "dependencies">[],
+) => {
   const { name, scope, kind } = declaration;
   const key = mavenDependencyKey(name, scope);
   const direct = manifests.filter((owner) => kind === "override" && owner.dependencies[key]);
   const selected = direct.length ? direct : manifests;
   const entries = selected.map((owner) => {
+    const version = owner.dependencies[key];
     const description = direct.length
-      ? directRequests(owner, key, name)
+      ? `${name}@${version}`
       : `${name} ${UNKNOWN_DEPENDENCY_LABEL}`;
     const entry = [owner.name ?? "root", description] as const;
     return entry;
@@ -480,66 +476,22 @@ const getLegacyUvEntries = (ctx: UpdateContext, fresh: Appendix): Appendix | und
 
 const refreshNativeAppendix = (ctx: UpdateContext, fresh: Appendix) => {
   const { selected, foreignAppendix } = partitionNativeAppendix(ctx, fresh);
-  const gradle = ctx.options.nativeProject?.manager === "gradle";
-  const existing = gradle ? migrateGradleSubstitutions(fresh, selected) : selected;
-  const appendix = carryExistingLedgers(fresh, existing);
+  const appendix = carryExistingLedgers(fresh, selected);
   const refreshed = { appendix, foreignAppendix };
   return refreshed;
-};
-
-const legacySubstitutionKey = ({ native }: AppendixItem) => {
-  const substitution = native?.manager === "gradle" && native.kind === "source";
-  if (!substitution) return undefined;
-  const parts = native.scope.split("; ");
-  const scope = parts.filter((part) => !part.startsWith("requestedVersion=")).join("; ");
-  if (scope === native.scope) return undefined;
-  const previous = Object.assign({}, native, { scope });
-  const key = nativeDeclarationKey("gradle", previous);
-  return key;
-};
-
-const substitutionSuccessors = (fresh: Appendix, selected: Appendix) => {
-  const alreadyVersioned = new Set(Object.values(selected).map(legacySubstitutionKey));
-  const successors = new Map<string, string>();
-  Object.entries(fresh).forEach(([key, item]) => {
-    const legacy = legacySubstitutionKey(item);
-    const oldEntry = legacy && selected[legacy];
-    if (!oldEntry) return;
-    if (alreadyVersioned.has(legacy)) return;
-    const ambiguous = fresh[legacy] || successors.has(legacy);
-    if (ambiguous) {
-      const { name, source, value } = item.native!;
-      throw new Error(
-        `Ambiguous Gradle substitution for ${name} in ${source}. Multiple rules target ${value} and match the same old appendix key. No changes were written.`,
-      );
-    }
-    successors.set(legacy, key);
-  });
-  return successors;
-};
-
-const migrateGradleSubstitutions = (fresh: Appendix, selected: Appendix): Appendix => {
-  const successors = substitutionSuccessors(fresh, selected);
-  if (!successors.size) return selected;
-  const entries = Object.entries(selected).map(
-    ([key, item]) => [successors.get(key) ?? key, item] as const,
-  );
-  const migrated = Object.fromEntries(entries);
-  return migrated;
 };
 
 const partitionNativeAppendix = (ctx: UpdateContext, fresh: Appendix) => {
   const selected: Appendix = {};
   const foreignAppendix: Appendix = {};
   const sources = nativeSourcePaths(ctx.options.nativeProject);
-  const perInput = ctx.options.nativeProject?.manager !== "gradle";
   Object.entries(ctx.existingAppendix ?? {}).forEach(([key, item]) => {
     const owned = ownsNativeEntry(ctx, item, fresh[key], sources);
     const missing = !Object.hasOwn(fresh, key);
     const release = owned && missing;
     const previous = release ? withoutNativeInput(ctx, item) : item;
-    const hasOwners = Boolean(previous.native?.inputs?.length);
-    const shared = release && perInput && hasOwners;
+    const hasOwners = (previous.native?.inputs?.length ?? 0) > 0;
+    const shared = release && hasOwners;
     const selectedOwner = owned && !shared;
     const target = selectedOwner ? selected : foreignAppendix;
     target[key] = selectedOwner ? item : previous;
@@ -659,7 +611,6 @@ const matchesNativeInput = (
   project: NativeProject,
   sources: Set<string>,
 ): boolean => {
-  if (project.manager === "gradle") return true;
   const inputs = native.inputs;
   const input = project.input;
   const knownInput = inputs !== undefined && input !== undefined;

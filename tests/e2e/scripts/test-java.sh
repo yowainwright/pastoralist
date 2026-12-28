@@ -2,10 +2,8 @@
 
 set -euo pipefail
 
-manifest="${1:?Expected a Java project manifest}"
-
 run_cli() {
-  node /app/pastoralist/index.js --root /app/project --path "$manifest" --outputFormat json "$@"
+  node /app/pastoralist/index.js --root /app/project --path pom.xml --outputFormat json "$@"
 }
 
 check_tracking() {
@@ -22,7 +20,7 @@ check_tracking() {
   run_cli >repeat.json
   jq -e '.success and .updated == false' repeat.json >/dev/null
   cmp ledger.json project/.pastoralistrc
-  cmp "fixtures/$manifest" "project/$manifest"
+  cmp fixtures/pom.xml project/pom.xml
 }
 
 maven_version() {
@@ -50,52 +48,10 @@ check_maven() {
   cmp fixtures/consumer/pom.xml project/consumer/pom.xml
 }
 
-check_force() {
-  local forced
-  forced=$(jq -er '.appliedOverrides["com.google.guava:guava"]' result.json)
-  grep -F '(forced)' gradle-report.txt >gradle-forces.txt
-  echo "com.google.guava:guava:$forced (forced)" >tracked-forces.txt
-  diff -u gradle-forces.txt tracked-forces.txt
-  awk -v forced="$forced" '
-    $1 ~ /^com\.google\.guava:guava:/ && $2 == "->" && $3 == forced {
-      sub(/:guava:/, ":guava@", $1)
-      print $1
-    }
-  ' gradle-report.txt | sort >gradle-requests.txt
-  jq -er '.appendix[] | select(.native.kind == "override") | .dependents.consumer | split(", ")[]' \
-    ledger.json >tracked-requests.txt
-  diff -u gradle-requests.txt tracked-requests.txt
-  test "$(wc -l <gradle-requests.txt)" -eq 2
-}
-
-check_substitutions() {
-  awk '$2 ~ /^commons-logging:commons-logging:/ && $3 == "->" {print $2, $3, $4}' \
-    gradle-report.txt | sort >gradle-substitutions.txt
-  jq -er '
-    .nativeDeclarations[] | select(.kind == "source") |
-    .name + ":" + (.scope | ltrimstr("requestedVersion=")) + " -> " + (.value | ltrimstr("module:"))
-  ' result.json | sort >tracked-substitutions.txt
-  diff -u gradle-substitutions.txt tracked-substitutions.txt
-  test "$(wc -l <gradle-substitutions.txt)" -eq 2
-}
-
-check_gradle() {
-  if grep -F FAILED gradle-report.txt; then
-    return 1
-  fi
-  check_force
-  check_substitutions
-  cmp fixtures/build.gradle project/build.gradle
-}
-
 main() {
   check_tracking
-  case "$manifest" in
-  pom.xml) check_maven ;;
-  settings.gradle) check_gradle ;;
-  *) exit 1 ;;
-  esac
-  echo "$manifest native comparison passed"
+  check_maven
+  echo "pom.xml native comparison passed"
 }
 
 main "$@"

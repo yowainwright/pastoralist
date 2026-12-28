@@ -220,6 +220,14 @@ test("loadExternalConfig - stops after an invalid higher-priority config", async
   await withTestDir(assertStopsAfterInvalidConfig);
 });
 
+test("loadConfigWithSource - rejects invalid config before falling back to package settings", async () => {
+  await withTestDir(async () => {
+    writeConfigFile(".pastoralistrc", JSON.stringify(NUMERIC_PROVIDER_CONFIG));
+    const loaded = loadConfigWithSource(testDir, DEP_PATHS_CONFIG);
+    await assert.rejects(loaded, /Cannot load Pastoralist config/);
+  });
+});
+
 const ENABLED_SECURITY = { enabled: true };
 const DISABLED_SECURITY = { enabled: false };
 const ENABLED_SECURITY_CONFIG = { security: ENABLED_SECURITY };

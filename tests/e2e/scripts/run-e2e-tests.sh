@@ -71,6 +71,8 @@ run_docker_tests() {
   docker compose run --rm e2e-external-config
   docker compose run --rm e2e-js-mgrs
   docker compose run --rm e2e-python
+  docker compose run --rm e2e-maven
+  docker compose run --rm e2e-gradle
   docker compose run --rm e2e-pdm
   docker compose run --rm e2e-pip
   docker compose run --rm e2e-conda

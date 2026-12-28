@@ -286,10 +286,19 @@ const inheritManagedVersion = (child: Dependency, parent?: Dependency) => {
 
 const fileDependencies = (file: Pom, managed: boolean) => {
   const { project, source } = file;
-  const parent = managed ? xmlChild(project, "dependencyManagement") : project;
+  const parent = managed ? dependencyManagement(project) : project;
   const elements = dependencyElements(parent);
   const dependencies = elements.map((element) => readDependency(element, source));
   return dependencies;
+};
+
+const dependencyManagement = (project: XmlElement) => {
+  const management = xmlChild(project, "dependencyManagement");
+  if (!management) return undefined;
+  const unexpected = management.children.some((child) => child.name !== "dependencies");
+  const invalid = unexpected || management.text.trim();
+  if (invalid) throw new Error("Expected <dependencies> inside Maven <dependencyManagement>");
+  return management;
 };
 
 const dependencyElements = (parent: XmlElement | undefined): XmlElement[] => {

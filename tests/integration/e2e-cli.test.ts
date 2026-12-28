@@ -1241,6 +1241,140 @@ test("gradle: forces only claim direct usage in the matching configuration", asy
   assert.deepEqual(appendix[other.key].dependents, { sample: "g:a@4" });
 });
 
+test("gradle: global forces list distinct requested versions regardless of order", async (t) => {
+  const path = "build.gradle.kts";
+  const force = 'configurations.configureEach { resolutionStrategy.force("g:a:4") }';
+  const main = 'implementation("g:a:1")';
+  const testOnly = 'testImplementation("g:a:2")';
+  const duplicate = 'runtimeOnly("g:a:1")';
+  writeFileSync(join(TEST_DIR, "settings.gradle.kts"), 'rootProject.name = "sample"');
+  const checkUsage = async (requests: string[]) => {
+    writeFileSync(join(TEST_DIR, path), `${force}\ndependencies { ${requests.join("; ")} }`);
+    const result = await runNativeFixture(t, TEST_DIR, { path });
+    assert.equal(result.success, true, result.errors.join("\n"));
+    assert.equal(result.nativeDeclarations?.length, 1);
+    assert.deepEqual(result.appliedOverrides, { "g:a": "4" });
+    const [global] = result.nativeDeclarations!;
+    const { appendix } = JSON.parse(readFileSync(join(TEST_DIR, ".pastoralistrc"), "utf8"));
+    assert.deepEqual(appendix[global.key].dependents, { sample: "g:a@1, g:a@2" });
+  };
+  await checkUsage([main, duplicate, testOnly]);
+  await checkUsage([testOnly, duplicate, main]);
+});
+
+test("gradle: a scoped force keeps distinct requests only from its configuration", async (t) => {
+  const path = "build.gradle.kts";
+  const script = [
+    'configurations.named("implementation") { resolutionStrategy.force("g:a:4") }',
+    'dependencies { implementation("g:a:2"); implementation("g:a:1"); testImplementation("g:a:3") }',
+  ].join("\n");
+  writeFileSync(join(TEST_DIR, "settings.gradle.kts"), 'rootProject.name = "sample"');
+  writeFileSync(join(TEST_DIR, path), script);
+  const result = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(result.success, true, result.errors.join("\n"));
+  const [forced] = result.nativeDeclarations!;
+  const { appendix } = JSON.parse(readFileSync(join(TEST_DIR, ".pastoralistrc"), "utf8"));
+  assert.deepEqual(appendix[forced.key].dependents, { sample: "g:a@1, g:a@2" });
+});
+
+const writeSubstitutions = (requests: string[]) => {
+  const path = "build.gradle.kts";
+  const rules = requests.map((name) => `substitute(module("${name}")).using(module("g:b:3"))`);
+  const start = "configurations.configureEach { resolutionStrategy.dependencySubstitution {";
+  const script = [start].concat(rules, "} }").join("\n");
+  writeFileSync(join(TEST_DIR, path), script);
+  return path;
+};
+
+const saveSubstitutionNote = async (t: TestContext, requests: string[]) => {
+  const path = writeSubstitutions(requests);
+  const target = join(TEST_DIR, ".pastoralistrc");
+  const first = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(first.success, true, first.errors.join("\n"));
+  const [entry] = first.nativeDeclarations!;
+  const config = JSON.parse(readFileSync(target, "utf8"));
+  const { ledger } = config.appendix[entry.key];
+  ledger.description = "Keep until upstream upgrades";
+  ledger.addedDate = "2024-01-01";
+  ledger.keep = true;
+  const saved = JSON.stringify(config);
+  writeFileSync(target, saved);
+  const fixture = { target, saved, ledger, entry };
+  return fixture;
+};
+
+test("gradle: a single versioned substitution inherits the old unscoped note", async (t) => {
+  const { target, saved, ledger, entry } = await saveSubstitutionNote(t, ["g:a"]);
+  assert.equal(entry.scope, "");
+  const path = writeSubstitutions(["g:a:1"]);
+  const preview = await runNativeFixture(t, TEST_DIR, { path, dryRun: true });
+  assert.equal(preview.success, true, preview.errors.join("\n"));
+  assert.equal(readFileSync(target, "utf8"), saved);
+  const result = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(result.success, true, result.errors.join("\n"));
+  const [current] = result.nativeDeclarations!;
+  assert.equal(current.scope, "requestedVersion=1");
+  const upgraded = readFileSync(target, "utf8");
+  const { appendix } = JSON.parse(upgraded);
+  assert.deepEqual(Object.keys(appendix), [current.key]);
+  assert.deepEqual(appendix[current.key].ledger, ledger);
+  const repeat = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(repeat.success, true, repeat.errors.join("\n"));
+  assert.equal(repeat.updated, false);
+  assert.equal(readFileSync(target, "utf8"), upgraded);
+});
+
+const checkAmbiguousUpgrade = async (t: TestContext, requests: string[]) => {
+  const { target, saved } = await saveSubstitutionNote(t, ["g:a"]);
+  const path = writeSubstitutions(requests);
+  const check = async (dryRun: boolean) => {
+    const result = await runNativeFixture(t, TEST_DIR, { path, dryRun });
+    assert.equal(result.success, false);
+    assert.match(result.errors.join("\n"), /ambiguous Gradle substitution.*g:a.*build.gradle.kts/i);
+    assert.equal(readFileSync(target, "utf8"), saved);
+  };
+  await check(true);
+  await check(false);
+};
+
+test("gradle: ambiguous substitution upgrades leave the saved note untouched", async (t) => {
+  await checkAmbiguousUpgrade(t, ["g:a:1", "g:a:2"]);
+});
+
+test("gradle: an old note cannot distinguish versioned and unversioned substitutions", async (t) => {
+  await checkAmbiguousUpgrade(t, ["g:a", "g:a:1"]);
+});
+
+test("gradle: reordering and removing substitutions keeps the surviving version's note", async (t) => {
+  const { target, entry, ledger } = await saveSubstitutionNote(t, ["g:a:1", "g:a:2"]);
+  const check = async (requests: string[]) => {
+    const path = writeSubstitutions(requests);
+    const result = await runNativeFixture(t, TEST_DIR, { path });
+    assert.equal(result.success, true, result.errors.join("\n"));
+    assert.deepEqual(result.appliedOverrides, {});
+    const declarations = result.nativeDeclarations!;
+    const versions = requests.map((request) => `requestedVersion=${request.split(":")[2]}`);
+    assert.deepEqual(declarations.map(({ scope }) => scope).toSorted(), versions.toSorted());
+    const { appendix } = JSON.parse(readFileSync(target, "utf8"));
+    const keys = declarations.map(({ key }) => key).toSorted();
+    assert.deepEqual(Object.keys(appendix).toSorted(), keys);
+    assert.deepEqual(appendix[entry.key].ledger, ledger);
+  };
+  await check(["g:a:1", "g:a:2"]);
+  await check(["g:a:2", "g:a:1"]);
+  await check(["g:a:1"]);
+});
+
+test("gradle: removing an unversioned substitution keeps an existing versioned note", async (t) => {
+  const { target, entry, ledger } = await saveSubstitutionNote(t, ["g:a:1", "g:a"]);
+  const path = writeSubstitutions(["g:a:1"]);
+  const result = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(result.success, true, result.errors.join("\n"));
+  const { appendix } = JSON.parse(readFileSync(target, "utf8"));
+  assert.deepEqual(Object.keys(appendix), [entry.key]);
+  assert.deepEqual(appendix[entry.key].ledger, ledger);
+});
+
 test("gradle: strict versions keep separate usage for each configuration", async (t) => {
   const path = "build.gradle.kts";
   const script = [
@@ -1466,6 +1600,62 @@ test("gradle: rejectAll after strictly stops the scan without overwriting saved 
   assert.equal(result.success, false);
   assert.match(result.errors.join("\n"), /Unsupported Gradle rejectAll/);
   assert.equal(readFileSync(target, "utf8"), saved);
+});
+
+test("gradle: a concatenated literal preserves the strict version and saved note", async (t) => {
+  const before = 'dependencies { implementation("g:a:1!!") }';
+  const after = 'dependencies { implementation("g:a:" + "1!!") }';
+  await checkGradleRewrite(t, "build.gradle.kts", before, after);
+});
+
+test("gradle: a resolved prefix and variable suffix keep the strict version and note", async (t) => {
+  const before = 'dependencies { implementation("g:a:1!!") }';
+  const after = 'val suffix = ":1!!"\ndependencies { implementation("g:a" + suffix) }';
+  await checkGradleRewrite(t, "build.gradle.kts", before, after);
+});
+
+const checkUnresolvedStrictVersion = async (t: TestContext, expression: string, setup = "") => {
+  const path = "build.gradle.kts";
+  const file = join(TEST_DIR, path);
+  const target = join(TEST_DIR, ".pastoralistrc");
+  writeFileSync(file, 'dependencies { implementation("g:a:1!!") }');
+  const first = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(first.success, true, first.errors.join("\n"));
+  const [entry] = first.nativeDeclarations!;
+  const config = JSON.parse(readFileSync(target, "utf8"));
+  config.appendix[entry.key].ledger.description = "Keep until upstream upgrades";
+  const saved = JSON.stringify(config);
+  writeFileSync(target, saved);
+  writeFileSync(file, `${setup}dependencies { implementation(${expression}) }`);
+  const result = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(result.success, false);
+  assert.match(result.errors.join("\n"), /Unresolved Gradle/);
+  assert.equal(readFileSync(target, "utf8"), saved);
+};
+
+test("gradle: a computed strict version preserves saved notes when unresolved", async (t) => {
+  const version = 'providers.gradleProperty("v").get()';
+  await checkUnresolvedStrictVersion(t, `"g:a:" + ${version} + "!!"`);
+});
+
+test("gradle: an unresolved prefix of a strict version preserves saved notes", async (t) => {
+  await checkUnresolvedStrictVersion(t, 'providers.gradleProperty("module").get() + ":1!!"');
+});
+
+test("gradle: an unresolved prefix with a variable suffix preserves saved notes", async (t) => {
+  const expression = 'providers.gradleProperty("module").get() + suffix';
+  await checkUnresolvedStrictVersion(t, expression, 'val suffix = ":1!!"\n');
+});
+
+test("gradle: an unresolved prefix and computed variable suffix preserve saved notes", async (t) => {
+  const setup = 'val suffix = providers.gradleProperty("suffix").get()\n';
+  const expression = 'providers.gradleProperty("module").get() + suffix';
+  await checkUnresolvedStrictVersion(t, expression, setup);
+});
+
+test("gradle: an unresolved prefix with a grouped variable suffix preserves saved notes", async (t) => {
+  const expression = 'providers.gradleProperty("module").get() + (suffix)';
+  await checkUnresolvedStrictVersion(t, expression, 'val suffix = ":1!!"\n');
 });
 
 test("gradle: replacing a strict version clears its entry and refreshes forced usage", async (t) => {
@@ -1694,6 +1884,22 @@ test("maven: an incomplete reactor preserves the existing appendix", async (t) =
   const invalid = await runNativeFixture(t, TEST_DIR, { path });
   assert.equal(invalid.success, false);
   assert.match(invalid.errors.join("\n"), /Malformed XML/);
+  assert.equal(readFileSync(target, "utf8"), saved);
+});
+
+test("maven: a missing dependencies wrapper preserves the managed ledger", async (t) => {
+  const path = "pom.xml";
+  const file = join(TEST_DIR, path);
+  const target = join(TEST_DIR, ".pastoralistrc");
+  writeFileSync(file, MAVEN_POM);
+  const tracked = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(tracked.success, true, tracked.errors.join("\n"));
+  const saved = readFileSync(target, "utf8");
+  const malformed = MAVEN_POM.replace("<dependencies>", "").replace("</dependencies>", "");
+  writeFileSync(file, malformed);
+  const result = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(result.success, false);
+  assert.match(result.errors.join("\n"), /dependencyManagement/);
   assert.equal(readFileSync(target, "utf8"), saved);
 });
 

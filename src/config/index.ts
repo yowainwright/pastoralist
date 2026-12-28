@@ -142,17 +142,14 @@ const loadFirstAvailableConfig = async (
   filenames: readonly string[],
   root: string,
   validate: boolean,
-): Promise<LoadedConfig | undefined> => {
+): Promise<LoadedConfig | null | undefined> => {
   const [filename, ...remaining] = filenames;
   if (!filename) return undefined;
 
   const loaded = await tryLoadConfig(filename, root, validate);
-  if (loaded === undefined) {
-    const result = loadFirstAvailableConfig(remaining, root, validate);
-    return result;
-  }
-  const result2 = loaded ?? undefined;
-  return result2;
+  if (loaded !== undefined) return loaded;
+  const next = loadFirstAvailableConfig(remaining, root, validate);
+  return next;
 };
 
 export const loadExternalConfig = async (
@@ -160,13 +157,9 @@ export const loadExternalConfig = async (
   validate: boolean = true,
 ): Promise<PastoralistConfig | undefined> => {
   const loaded = await loadFirstAvailableConfig(CONFIG_FILES, root, validate);
-  if (loaded !== undefined) {
-    const result = loaded.config;
-    return result;
-  }
-
-  warnIfUnsupportedTypeScriptConfigExists(root);
-  return undefined;
+  if (loaded === undefined) warnIfUnsupportedTypeScriptConfigExists(root);
+  const config = loaded?.config;
+  return config;
 };
 
 const loadExternalConfigWithSource = async (
@@ -174,6 +167,7 @@ const loadExternalConfigWithSource = async (
   validate: boolean,
 ): Promise<LoadedConfig> => {
   const loaded = await loadFirstAvailableConfig(CONFIG_FILES, root, validate);
+  if (loaded === null) throw new Error(`Cannot load Pastoralist config in ${root}`);
   if (loaded) return loaded;
 
   warnIfUnsupportedTypeScriptConfigExists(root);
@@ -395,18 +389,19 @@ const createPastoralistField = (config: PastoralistConfig | undefined) => {
 
 const loadMergedConfig = async (
   root: string,
-  packageConfig: PastoralistJSON,
+  settings: PastoralistConfig | undefined,
   deps: Pick<CliConfigDeps, "loadConfig" | "loadConfigWithSource">,
 ): Promise<LoadedConfig> => {
-  if (deps.loadConfigWithSource) {
-    const result = deps.loadConfigWithSource(root, packageConfig.pastoralist);
+  const loadWithoutSource = !deps.loadConfigWithSource && deps.loadConfig;
+  if (loadWithoutSource) {
+    const config = await loadWithoutSource(root, settings);
+    const result = { appendixTarget: undefined, config, source: undefined };
     return result;
   }
 
-  const configLoader = deps.loadConfig || loadConfig;
-  const config = await configLoader(root, packageConfig.pastoralist);
-  const result2 = { appendixTarget: undefined, config, source: undefined };
-  return result2;
+  const loader = deps.loadConfigWithSource ?? loadConfigWithSource;
+  const loaded = loader(root, settings);
+  return loaded;
 };
 
 const assertNativeAppendixTarget = (options: Options, loaded: LoadedConfig): void => {
@@ -419,24 +414,8 @@ const assertNativeAppendixTarget = (options: Options, loaded: LoadedConfig): voi
   );
 };
 
-const hasExternalConfig = (root: string): boolean => {
-  const found = CONFIG_FILES.some((name) => existsSync(resolve(root, name)));
-  return found;
-};
-
-const resolveConfigRoot = (path: string, options: Options): string => {
-  const local = options.nativeProject?.root || dirname(resolve(path));
-  const { root } = options;
-  if (!root) return local;
-  if (options.nativeProject?.manager !== "maven") return root;
-  if (hasExternalConfig(root)) return root;
-  return local;
-};
-
-const assertMavenDestination = (root: string, loaded: LoadedConfig, options: Options): void => {
+const assertMavenDestination = (root: string, options: Options): void => {
   if (options.nativeProject?.manager !== "maven") return;
-  const failed = !loaded.source && hasExternalConfig(root);
-  if (failed) throw new Error(`Cannot load Pastoralist config in ${root}`);
   if (options.dryRun) return;
   const javascript = existsSync(resolve(root, "package.json"));
   const occupied = javascript || resolvePythonInput(root);
@@ -446,16 +425,14 @@ const assertMavenDestination = (root: string, loaded: LoadedConfig, options: Opt
   );
 };
 
-const mergeExternalConfig = async (
-  path: string,
+const mergeExternalConfig = (
+  configRoot: string,
   options: Options,
   packageConfig: PastoralistJSON,
-  deps: Pick<CliConfigDeps, "loadConfig" | "loadConfigWithSource">,
-): Promise<MergedExternalConfig> => {
-  const configRoot = resolveConfigRoot(path, options);
-  const loaded = await loadMergedConfig(configRoot, packageConfig, deps);
+  loaded: LoadedConfig,
+): MergedExternalConfig => {
   assertNativeAppendixTarget(options, loaded);
-  assertMavenDestination(configRoot, loaded, options);
+  assertMavenDestination(configRoot, options);
   const pastoralist = createPastoralistField(loaded.config);
   const config = Object.assign({}, packageConfig, pastoralist);
   const { appendixTarget } = loaded;
@@ -527,24 +504,35 @@ const resolveCliManifestPath = (options: Options): string => {
   return path;
 };
 
-const loadProjectInput = async (path: string, deps: CliConfigDeps, root: string) => {
+const loadMavenInput = async (path: string, deps: CliConfigDeps, root: string) => {
+  const project = loadMavenProject(path, root);
+  const local = dirname(path);
+  const primary = await loadMergedConfig(root, undefined, deps);
+  const useLocal = !primary.config && resolve(root) !== local;
+  const configRoot = useLocal ? local : root;
+  const external = useLocal ? await loadMergedConfig(local, undefined, deps) : primary;
+  const input = Object.assign({}, project, { configRoot, external });
+  return input;
+};
+
+const loadProjectInput = async (path: string, deps: CliConfigDeps, configRoot: string) => {
   const absolute = resolve(path);
   if (basename(absolute) === "pom.xml") {
-    const project = loadMavenProject(absolute, root);
+    const project = loadMavenInput(absolute, deps, configRoot);
     return project;
   }
   if (isPythonInput(absolute)) {
-    const placeholder = { name: "root", version: "" };
-    const external = await loadMergedConfig(root, placeholder, deps);
-    const project = loadPythonProject(resolve(path), external.config?.overrideSource, root);
+    const external = await loadMergedConfig(configRoot, undefined, deps);
+    const project = loadPythonProject(absolute, external.config?.overrideSource, configRoot);
     const appendixEcosystem = "PyPI" as const;
-    const nativeInput = Object.assign({}, project, { appendixEcosystem });
+    const nativeInput = Object.assign({}, project, { appendixEcosystem, configRoot, external });
     return nativeInput;
   }
   const config = loadPackageConfig(path, deps);
+  const external = await loadMergedConfig(configRoot, config.pastoralist, deps);
   const isMixed = existsSync(resolve(dirname(path), "pyproject.toml"));
   const appendixEcosystem: AppendixItem["ecosystem"] = isMixed ? "npm" : undefined;
-  const project = { config, nativeProject: undefined, appendixEcosystem };
+  const project = { config, nativeProject: undefined, appendixEcosystem, configRoot, external };
   return project;
 };
 
@@ -566,13 +554,18 @@ const withNativeAppendixTarget = (
   loaded: MergedExternalConfig,
   path: string,
   nativeProject: NativeProject | undefined,
+  configRoot: string,
 ): MergedExternalConfig => {
   if (!nativeProject) return loaded;
   if (loaded.appendixTarget) return loaded;
   const projectRoot = nativeProject.root ?? dirname(path);
   const targetPath = resolve(projectRoot, ".pastoralistrc");
   const appendixTarget = { path: targetPath };
-  const pastoralist = mergeTargetAppendix(loaded.config.pastoralist, undefined, appendixTarget);
+  const settings = loaded.config.pastoralist;
+  const sameRoot = resolve(projectRoot) === resolve(configRoot);
+  const pastoralist = sameRoot
+    ? settings
+    : mergeTargetAppendix(settings, undefined, appendixTarget);
   const config = Object.assign({}, loaded.config, { pastoralist });
   const result = Object.assign({}, loaded, { appendixTarget, config });
   return result;
@@ -585,10 +578,11 @@ export const loadCliConfig = async (
 ): Promise<LoadedCliConfig> => {
   const path = resolveCliManifestPath(options);
   const root = options.root || nativeInputRoot(path);
-  const { config: packageConfig, ...projectOptions } = await loadProjectInput(path, deps, root);
+  const input = await loadProjectInput(path, deps, root);
+  const { config: packageConfig, configRoot, external, ...projectOptions } = input;
   const inputOptions = Object.assign({}, options, projectOptions);
-  const external = await mergeExternalConfig(path, inputOptions, packageConfig, deps);
-  const loaded = withNativeAppendixTarget(external, path, projectOptions.nativeProject);
+  const combined = mergeExternalConfig(configRoot, inputOptions, packageConfig, external);
+  const loaded = withNativeAppendixTarget(combined, path, projectOptions.nativeProject, configRoot);
   const context = Object.assign({}, loaded, { manifestConfig: packageConfig, path });
   const merged = mergeOptionsWithConfig(options, rest, context, deps);
   const mergedOptions = Object.assign({}, merged, projectOptions);

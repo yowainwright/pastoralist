@@ -1141,17 +1141,51 @@ const unsupportedJavaManagers = [
   { manager: "bazel", source: "MODULE.bazel" },
 ];
 
-unsupportedJavaManagers.forEach(({ manager, source }) => {
+const savedJavaConfigs = unsupportedJavaManagers.map(({ manager, source }) => {
+  const ecosystem = "Maven";
+  const kind = "override";
+  const native = { manager, source, ecosystem, kind, name: "g:a", value: "1", scope: "" };
+  const ledger = { addedDate: "2026-01-01", description: "Keep this note" };
+  const old = { ecosystem, native, ledger };
+  const appendix = { old };
+  const saved = JSON.stringify({ appendix });
+  const fixture = { manager, saved };
+  return fixture;
+});
+
+savedJavaConfigs.forEach(({ manager, saved }) => {
+  test(`npm: a saved ${manager} entry prevents fallback writes to package.json`, async (t) => {
+    const path = createFixture("web", singleOverrideManifest);
+    const root = dirname(path);
+    const target = join(root, ".pastoralistrc");
+    const original = readFileSync(path, "utf8");
+    writeFileSync(target, saved);
+    const result = await runNativeFixture(t, root);
+    assert.equal(readFileSync(path, "utf8"), original);
+    assert.equal(readFileSync(target, "utf8"), saved);
+    assert.equal(result.success, false);
+    assert.match(result.errors.join("\n"), /config/i);
+  });
+});
+
+savedJavaConfigs.forEach(({ manager, saved }) => {
+  test(`uv: a saved ${manager} entry prevents creation of a second config`, async (t) => {
+    const fixture = createUvFixture();
+    const target = join(fixture.root, ".pastoralistrc.json");
+    writeFileSync(target, saved);
+    const result = await runNativeFixture(t, fixture.root);
+    assert.equal(existsSync(fixture.configPath), false);
+    assert.equal(readFileSync(target, "utf8"), saved);
+    assert.equal(result.success, false);
+    assert.match(result.errors.join("\n"), /config/i);
+    assertNativeFilesUnchanged(fixture);
+  });
+});
+
+savedJavaConfigs.forEach(({ manager, saved }) => {
   test(`maven: a saved ${manager} entry stops a write without losing notes`, async (t) => {
     const path = "pom.xml";
     const target = join(TEST_DIR, ".pastoralistrc");
-    const ecosystem = "Maven";
-    const kind = "override";
-    const native = { manager, source, ecosystem, kind, name: "g:a", value: "1", scope: "" };
-    const ledger = { addedDate: "2026-01-01", description: "Keep this note" };
-    const old = { ecosystem, native, ledger };
-    const appendix = { old };
-    const saved = JSON.stringify({ appendix });
     writeFileSync(target, saved);
     writeFileSync(join(TEST_DIR, path), MAVEN_POM);
     const result = await runNativeFixture(t, TEST_DIR, { path });
@@ -2577,6 +2611,18 @@ afterEach(() => {
     rmSync(TEST_DIR, { recursive: true, force: true });
   }
   mock.restore();
+});
+
+test("uv: warns once about an unsupported TypeScript config", async (t) => {
+  const { root } = createUvFixture();
+  writeFileSync(join(root, "pastoralist.config.ts"), "export default {};");
+  const warn = t.mock.method(console, "warn", () => {});
+  await loadCliConfig({ root }, {}, CONFIG_PRECEDENCE_DEPS);
+  const messages = warn.mock.calls.map((call) => String(call.arguments[0]));
+  const warnings = messages.filter((message) =>
+    message.includes("pastoralist.config.ts is not supported"),
+  );
+  assert.strictEqual(warnings.length, 1);
 });
 
 CONFIG_PRECEDENCE_CASES.forEach(({ name, options: cliOptions, enabled, provider }) => {

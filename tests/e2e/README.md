@@ -10,18 +10,17 @@ docker compose -f tests/e2e/docker-compose.yml run --rm --build e2e-python
 It checks dry runs, repeat runs, appendix tracking, unchanged native files, and
 the override version exported by uv.
 
-Docker runs Maven and Gradle on JDK 21. From the repository root, run both
-checks without installing Java or either build tool locally.
+Docker runs Maven on JDK 21. Run the check from the repository root without
+installing Java or Maven locally.
 
 ```sh
 pnpm run build
 docker compose -f tests/e2e/docker-compose.yml run --rm --build e2e-maven
-docker compose -f tests/e2e/docker-compose.yml run --rm --build e2e-gradle
 ```
 
-The image builds use Maven Central to generate reports. The tests run offline
-and compare Pastoralist with Maven's effective POM for inherited versions and
-Gradle's dependency reports for forced versions and module substitutions.
+The image build uses Maven Central to generate the effective POM. The test
+runs offline and compares the versions Pastoralist tracks in the parent and
+child modules with Maven's output.
 
 From the repository root, build the CLI, then open an E2E environment:
 

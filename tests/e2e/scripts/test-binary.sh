@@ -192,14 +192,6 @@ test_maven_module_tracking() {
   printf '[PASS] binary Maven module tracking\n'
 }
 
-test_gradle_tracking() {
-  test_native_tracking gradle settings.gradle.kts 2
-  ledger="$temp_dir/gradle/.pastoralistrc"
-  grep -Fq 'org.yaml:snakeyaml@2.3' "$ledger" || fail "binary Gradle strict version"
-  grep -Fq 'module:org.slf4j:jcl-over-slf4j:2.0.16' "$ledger" || fail "binary Gradle substitution"
-  cmp tests/e2e/fixtures/gradle/app/build.gradle "$temp_dir/gradle/app/build.gradle" || fail "binary Gradle child changed"
-}
-
 test_yarn_tracking() {
   yarn_project="$temp_dir/yarn"
   mkdir -p "$yarn_project"
@@ -232,7 +224,6 @@ main() {
   test_native_tracking poetry pyproject.toml 0
   test_native_tracking pipenv Pipfile 0
   test_maven_tracking
-  test_gradle_tracking
   test_yarn_tracking
 }
 

@@ -231,12 +231,30 @@ const checkRemainingArguments = (script: GradleScript, start: number, close?: nu
     const command = close === undefined && index > start;
     const finished = command && isStatementEnd(token);
     if (finished) return;
-    const more = isSymbol(token, ",") && index + 1 < end;
-    if (more) throw new Error("Unresolved Gradle argument list");
+    checkUnresolvedArgument(tokens, index, end);
     const paired = pairs.get(index) ?? index;
     if (paired < index) return;
     index = paired + 1;
   }
+};
+
+const checkUnresolvedArgument = (tokens: GradleToken[], index: number, end: number) => {
+  const last = index + 1 >= end;
+  if (last) return;
+  const token = tokens[index];
+  if (isSymbol(token, ",")) throw new Error("Unresolved Gradle argument list");
+  const concatenation = isSymbol(token, "+") && hasStringSuffix(tokens, index);
+  if (concatenation) throw new Error("Unresolved Gradle string concatenation");
+};
+
+const hasStringSuffix = (tokens: GradleToken[], index: number) => {
+  let start = index + 1;
+  while (isSymbol(tokens[start], "(")) start += 1;
+  const suffix = tokens[start];
+  if (suffix?.type === "string") return true;
+  if (isSymbol(tokens[index - 1], "}")) return false;
+  const variable = suffix?.type === "word" && !isSymbol(tokens[start + 1], "(");
+  return variable;
 };
 
 const propertyLines = (content: string) => {
@@ -405,10 +423,7 @@ const readExpression = (
   if (value !== undefined) end += 1;
   while (value !== undefined && isSymbol(tokens[end], "+")) {
     const next = argumentValue(tokens[end + 1], variables);
-    if (next === undefined) {
-      value = undefined;
-      break;
-    }
+    if (next === undefined) throw new Error("Unresolved Gradle string concatenation");
     value += next;
     end += 2;
   }

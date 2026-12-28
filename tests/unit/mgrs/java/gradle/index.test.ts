@@ -460,6 +460,24 @@ test("gradle: substitution selectors belong to the same rule", (t) => {
   ]);
 });
 
+test("gradle: substitutions with the same replacement keep distinct requested versions", (t) => {
+  const path = join(gradleDirectory(t), "build.gradle.kts");
+  const script = [
+    'configurations.named("runtimeClasspath") { resolutionStrategy.dependencySubstitution {',
+    '  substitute(module("g:a:1")).using(module("g:b:3"))',
+    '  substitute(module("g:a:2")).using(module("g:b:3"))',
+    '  substitute(module("g:a")).using(module("g:b:3"))',
+    "} }",
+  ].join("\n");
+  writeFileSync(path, script);
+  const { nativeProject } = loadGradleProject(path);
+  assert.deepEqual(nativeProject.declarations.map(summarize), [
+    "source[configuration=runtimeClasspath; requestedVersion=1] g:a=module:g:b:3",
+    "source[configuration=runtimeClasspath; requestedVersion=2] g:a=module:g:b:3",
+    "source[configuration=runtimeClasspath] g:a=module:g:b:3",
+  ]);
+});
+
 test("gradle: rejects project files outside the selected root", (t) => {
   const root = gradleDirectory(t);
   const child = join(root, "app");
@@ -596,6 +614,7 @@ test("gradle: cross-project rules cannot be recorded as root declarations", (t) 
   "resolutionStrategy.force 'g:a:10' - '0'",
   'resolutionStrategy.force "g:a:1-SNAPSHOT" - "-SNAPSHOT"',
   'dependencies { implementation "g:a:1!!", "g:b:$missing" }',
+  'dependencies { implementation(providers.gradleProperty("module").get() + ":1!!") }',
   'dependencies { implementation "g:a:1!!", "invalid" }',
   "dependencies { implementation project(':lib'), 'g:b:2!!' }",
   'dependencies { implementation(libs.a, "g:b:2!!") }',

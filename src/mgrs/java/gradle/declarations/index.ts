@@ -73,10 +73,31 @@ export const readGradleBuild = (
   const context = { script, variables, extensions, locals, source };
   const findings = script.tokens.map((_token, index) => gradleFinding(context, index));
   const { declarations, dependencies: direct } = combineFindings(findings);
-  const dependencies = Object.fromEntries(direct.map(({ key, version }) => [key, version]));
-  const scoped = Object.fromEntries(direct.map(({ scopedKey, version }) => [scopedKey, version]));
-  const result = { declarations, dependencies, scoped, extensions };
+  const requestedVersions = new Map<string, string[]>();
+  const dependencies = collectVersions(direct, "key", requestedVersions);
+  const scoped = collectVersions(direct, "scopedKey", requestedVersions);
+  const result = { declarations, dependencies, scoped, extensions, requestedVersions };
   return result;
+};
+
+const collectVersions = (
+  direct: GradleDependency[],
+  field: "key" | "scopedKey",
+  requestedVersions: Map<string, string[]>,
+) => {
+  const grouped = new Map<string, Set<string>>();
+  direct.forEach(({ [field]: key, version }) => {
+    const versions = grouped.get(key) ?? new Set<string>();
+    versions.add(version);
+    grouped.set(key, versions);
+  });
+  const dependencies: Record<string, string> = {};
+  grouped.forEach((versions, key) => {
+    const sorted = Array.from(versions).toSorted();
+    dependencies[key] = sorted.join(", ");
+    requestedVersions.set(key, sorted);
+  });
+  return dependencies;
 };
 
 const gradleFinding = (context: GradleContext, index: number): GradleFinding => {
@@ -263,7 +284,7 @@ function substituteFinding(context: GradleContext, index: number): GradleFinding
   const { script } = context;
   const substitution = script.blocks[index].some(({ name }) => name === "dependencySubstitution");
   if (!substitution) return EMPTY_FINDING;
-  const qualifier = gradleQualifier(script, index);
+  const configuration = gradleQualifier(script, index);
   const requested = substitutionSelector(context, index);
   const dot = isSymbol(script.tokens[requested.end], ".");
   const next = dot ? requested.end + 1 : requested.end;
@@ -273,6 +294,8 @@ function substituteFinding(context: GradleContext, index: number): GradleFinding
   const replacement = substitutionSelector(context, next);
   const value = `${replacement.target}:${replacement.value}`;
   const coordinate = substitutionCoordinate(requested);
+  const version = coordinate.version && `requestedVersion=${coordinate.version}`;
+  const qualifier = [configuration, version].filter(Boolean).join("; ");
   const declaration = gradleDeclaration(context, coordinate, { kind: "source", value, qualifier });
   const finding = declarationFinding([declaration]);
   return finding;

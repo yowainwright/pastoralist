@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { basename, dirname, relative, resolve, sep } from "node:path";
 import type { DependencyManifest } from "../../../core/dep-tracker";
-import type { MavenDeclaration, NativeProject } from "../../types";
+import type { DeclarationOwner, MavenDeclaration, NativeProject } from "../../types";
 import { nativeDeclarationKey } from "../../utils";
 import { readGradleBuild } from "./declarations";
 import { gradleFiles, readGradleFile } from "./settings";
@@ -63,9 +63,9 @@ const readMember = (
   const source = relative(files.root, path).split(sep).join("/");
   const content = readGradleFile(path, files.limit);
   const build = readGradleBuild(content, source, variables);
-  const { declarations, extensions, dependencies, scoped } = build;
+  const { declarations, extensions, dependencies, scoped, requestedVersions } = build;
   const usage = Object.assign({}, dependencies, scoped);
-  const manifest = { path, name, dependencies: usage };
+  const manifest = { path, name, dependencies: usage, requestedVersions };
   const member = { manifest, source, declarations, extensions, dependencies };
   return member;
 };
@@ -97,7 +97,7 @@ const gradleProject = (files: GradleFiles, members: GradleMember[]): NativeProje
 
 const ownedDeclarations = (members: GradleMember[]) => {
   const unique = new Map<string, MavenDeclaration>();
-  const declarationOwners = new Map<string, Set<DependencyManifest>>();
+  const declarationOwners = new Map<string, Set<DeclarationOwner>>();
   const collect = ({ declarations, manifest }: GradleMember) => {
     declarations.forEach((declaration) => {
       const key = nativeDeclarationKey("gradle", declaration);

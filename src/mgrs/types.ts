@@ -23,13 +23,17 @@ export type NativeDeclaration = EcosystemDeclaration & {
   inputs?: string[];
 };
 
+export type DeclarationOwner = DependencyManifest & {
+  requestedVersions?: ReadonlyMap<string, readonly string[]>;
+};
+
 export type NativeProject = {
   manager: NativeManager;
   tracking: DependencyTracking;
   packageCount: number;
   declarations?: EcosystemDeclaration[];
   manifests?: DependencyManifest[];
-  declarationOwners?: ReadonlyMap<string, ReadonlySet<DependencyManifest>>;
+  declarationOwners?: ReadonlyMap<string, ReadonlySet<DeclarationOwner>>;
   root?: string;
   sources?: string[];
   input?: string;

@@ -1,0 +1,24 @@
+plugins {
+    id 'java'
+}
+
+repositories {
+    mavenCentral()
+}
+
+configurations.configureEach {
+    resolutionStrategy {
+        force 'com.google.guava:guava:33.3.1-jre'
+        dependencySubstitution {
+            substitute module('commons-logging:commons-logging:1.1.3') using module('org.slf4j:jcl-over-slf4j:2.0.16')
+            substitute module('commons-logging:commons-logging:1.2') using module('org.slf4j:jcl-over-slf4j:2.0.16')
+        }
+    }
+}
+
+dependencies {
+    implementation 'com.google.guava:guava:32.1.3-jre'
+    testImplementation 'com.google.guava:guava:32.1.2-jre'
+    implementation 'commons-logging:commons-logging:1.1.3'
+    testImplementation 'commons-logging:commons-logging:1.2'
+}

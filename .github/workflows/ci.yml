@@ -224,6 +224,8 @@ jobs:
             js-mgrs,
             sveltekit2,
             python,
+            maven,
+            gradle,
             pdm,
             pip,
             conda,

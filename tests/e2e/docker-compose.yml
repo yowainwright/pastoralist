@@ -29,6 +29,20 @@ services:
       context: ../..
       dockerfile: tests/e2e/Dockerfile.python
 
+  e2e-maven:
+    build:
+      context: ../..
+      dockerfile: tests/e2e/Dockerfile.java
+      target: maven
+    network_mode: none
+
+  e2e-gradle:
+    build:
+      context: ../..
+      dockerfile: tests/e2e/Dockerfile.java
+      target: gradle
+    network_mode: none
+
   e2e-js-mgrs:
     build:
       context: ../..

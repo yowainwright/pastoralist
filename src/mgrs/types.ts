@@ -38,6 +38,12 @@ export type NativeProject = {
 
 export type PackageManager = "npm" | "yarn" | "pnpm" | "bun";
 export type OverrideField = "resolutions" | "overrides" | "pnpm";
+export type PackageManagerPin = SecurityPackage & {
+  manifestField: "packageManager" | "devEngines.packageManager";
+};
+export type UnresolvedPackageManagerPin = Pick<PackageManagerPin, "name" | "manifestField"> & {
+  specifier: string;
+};
 export type DependencyTree = Record<string, string>;
 export type DependencyGraph = Record<string, string[]>;
 
@@ -71,6 +77,7 @@ export type JsManager = {
     report?: DependencyDiagnosticReporter,
   ) => ResolvedDependencyGraph | undefined;
   readPackages: (root: string) => SecurityPackage[] | undefined;
+  readToolchainPackage?: (specifier: string, root?: string) => SecurityPackage | undefined;
   countPackages: (root: string) => number;
   resolveOverridePath?: (config: PastoralistJSON, manifestPath: string) => string | undefined;
   stageWorkspace?: (

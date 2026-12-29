@@ -1,5 +1,5 @@
 import { createRequire } from "module";
-import { existsSync, readFileSync } from "fs";
+import { existsSync, readFileSync, realpathSync } from "fs";
 import { basename, dirname, resolve } from "path";
 import { pathToFileURL } from "url";
 import type { Options, PastoralistJSON } from "../types";
@@ -47,6 +47,32 @@ const unwrapModuleConfig = (moduleValue: unknown): unknown => {
   return result;
 };
 
+const isEsmPackageScope = (directory: string): boolean => {
+  if (basename(directory) === "node_modules") return false;
+  const manifestPath = resolve(directory, "package.json");
+  if (existsSync(manifestPath)) {
+    const manifest = loadJsonConfig(manifestPath);
+    const isEsm = isRecord(manifest) && manifest.type === "module";
+    return isEsm;
+  }
+  const parent = dirname(directory);
+  if (parent === directory) return false;
+  const isEsm = isEsmPackageScope(parent);
+  return isEsm;
+};
+
+const warnIfLegacyCommonJsConfig = (filename: string, path: string): void => {
+  if (!filename.endsWith(".js")) return;
+  try {
+    const directory = dirname(realpathSync(path));
+    if (!isEsmPackageScope(directory)) return;
+  } catch {
+    return;
+  }
+  const warning = `CommonJS exports in an ESM package's .js config are deprecated. Rename ${path} to pastoralist.config.cjs.`;
+  log.warn(warning, "loadJsConfig");
+};
+
 const evaluateCommonJsConfig = (path: string, source: string): unknown => {
   const exports: unknown = {};
   const module = { exports };
@@ -66,6 +92,7 @@ const loadJsConfig = async (filename: string, path: string): Promise<unknown> =>
   const shouldEvaluateCommonJs = canUseCommonJsFallback && hasCommonJsExports;
   if (shouldEvaluateCommonJs) {
     const result = evaluateCommonJsConfig(path, source);
+    warnIfLegacyCommonJsConfig(filename, path);
     return result;
   }
 

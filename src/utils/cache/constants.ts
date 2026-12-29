@@ -27,7 +27,7 @@ export const CACHE_NS_VERSIONS = {
   REGISTRY: 1,
   OSV: 1,
   TREE: 1,
-  ALERTS: 4,
+  ALERTS: 5,
   DECISIONS: 1,
 } as const;
 

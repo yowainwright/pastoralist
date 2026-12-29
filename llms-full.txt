@@ -2885,6 +2885,10 @@ the filename by format and convention:
   otherwise it is imported as a module
 - `pastoralist.config.mjs`: ESM module with `export default`
 
+CommonJS exports in `pastoralist.config.js` are deprecated inside packages with
+`"type": "module"`. Rename the config to `pastoralist.config.cjs` to keep using
+CommonJS.
+
 Use `pastoralist.json`, not `.pastoralist.json`.
 
 ### Example Configurations

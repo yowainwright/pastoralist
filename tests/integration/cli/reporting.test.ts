@@ -919,6 +919,205 @@ test("library callers can inspect incomplete permission scans", async (t) => {
   assertUnchanged(fixture);
 });
 
+const pnpmToolchainAlert: SecurityAlert = {
+  packageName: "pnpm",
+  currentVersion: "12.5.1",
+  vulnerableVersions: ">=12.0.0 <12.10.0",
+  patchedVersion: "12.10.0",
+  severity: "critical",
+  title: "GHSA-jg5c-8mvg-5wph",
+  fixAvailable: true,
+};
+
+const toolchainScanOptions: Options = {
+  checkSecurity: true,
+  forceSecurityRefactor: true,
+  strict: true,
+  dryRun: true,
+  noCache: true,
+  outputFormat: "json",
+};
+
+const createPinnedPnpmFixture = (t: TestContext) => {
+  const original = createFixture(t, "pnpm");
+  const packageManager = "pnpm@12.5.1";
+  const manifest = JSON.stringify(Object.assign(JSON.parse(original.manifest), { packageManager }));
+  writeFileSync(original.path, manifest);
+  const fixture = Object.assign({}, original, { manifest });
+  return fixture;
+};
+
+const mockToolchainAdvisory = (t: TestContext) => {
+  t.mock.method(OSVProvider.prototype, "fetchAlerts", async (packages: SecurityPackage[]) => {
+    const queriedPin = packages.some(
+      ({ name, version }) => name === "pnpm" && version === "12.5.1",
+    );
+    const alerts = queriedPin ? [pnpmToolchainAlert] : [];
+    return alerts;
+  });
+};
+
+test("pnpm security reports the vulnerable toolchain pin as a manifest upgrade", async (t) => {
+  const fixture = createPinnedPnpmFixture(t);
+  const exit = t.mock.method(process, "exit", () => undefined as never);
+  captureStdout(t);
+  mockToolchainAdvisory(t);
+  const result = await actOnFixture(fixture, toolchainScanOptions);
+  assert.equal(result.hasSecurityIssues, true);
+  assert.equal(exit.mock.calls[0].arguments[0], 1);
+  const [alert] = result.securityAlerts;
+  assert.equal(alert.patchedVersion, "12.10.0");
+  assert.deepEqual(alert.toolchain, { manifestField: "packageManager", version: "12.5.1" });
+  assert.match(alert.fixNotice ?? "", /packageManager/);
+  assert.equal(result.appliedOverrides?.pnpm, undefined);
+  assertUnchanged(fixture);
+});
+
+test("a pnpm dependency override leaves the toolchain advisory open", async (t) => {
+  const fixture = createPinnedPnpmFixture(t);
+  const lock = fixture.lock.replace("packageManagerDependencies:", "dependencies:");
+  writeFileSync(fixture.lockPath, lock);
+  const exit = t.mock.method(process, "exit", () => undefined as never);
+  captureStdout(t);
+  mockToolchainAdvisory(t);
+  const options = Object.assign({}, toolchainScanOptions, { dryRun: false });
+  const result = await actOnFixture(fixture, options);
+  const overrides = readFileSync(join(fixture.root, "pnpm-workspace.yaml"), "utf8");
+  assert.equal(parsePnpmWorkspaceOverrides(overrides).pnpm, "12.10.0");
+  assert.equal(result.updated, true);
+  assert.match(readFileSync(fixture.path, "utf8"), /"packageManager":\s*"pnpm@12\.5\.1"/);
+  assert.equal(readFileSync(fixture.lockPath, "utf8"), lock);
+  assert.equal(result.securityFixesApplied, false);
+  assert.equal(result.success, false);
+  assert.equal(exit.mock.calls[0].arguments[0], 1);
+});
+
+const createDevEnginesPnpmFixture = (t: TestContext) => {
+  const fixture = createFixture(t, "pnpm");
+  const { pastoralist } = JSON.parse(fixture.manifest);
+  const packageManager = { name: "pnpm", version: "^12.0.0" };
+  const devEngines = { packageManager };
+  const manifest = JSON.stringify({ pastoralist, devEngines });
+  const [managerDocument] = fixture.lock.slice(4).split("\n---\n");
+  const manager = managerDocument.replace(
+    "version: 12.5.1",
+    "specifier: '^12.0.0'\n        version: 12.5.1",
+  );
+  const lock = `${manager}\n---\nlockfileVersion: '9.0'\n\nimporters:\n\n  .: {}\n`;
+  writeFileSync(fixture.path, manifest);
+  writeFileSync(fixture.lockPath, lock);
+  const configured = Object.assign({}, fixture, { manifest, lock });
+  return configured;
+};
+
+test("a toolchain-only project scans the pnpm version resolved for devEngines", async (t) => {
+  const fixture = createDevEnginesPnpmFixture(t);
+  const exit = t.mock.method(process, "exit", () => undefined as never);
+  captureStdout(t);
+  mockToolchainAdvisory(t);
+  const result = await actOnFixture(fixture, toolchainScanOptions);
+  assert.equal(result.hasSecurityIssues, true, JSON.stringify(result));
+  const [alert] = result.securityAlerts;
+  assert.deepEqual(alert.toolchain, {
+    manifestField: "devEngines.packageManager",
+    version: "12.5.1",
+  });
+  assert.equal(exit.mock.calls[0].arguments[0], 1);
+  assertUnchanged(fixture);
+});
+
+const stalePnpmOverrides = '{"overrides":{}}';
+
+const createStalePnpmFixture = (t: TestContext) => {
+  const fixture = createFixture(t, "pnpm");
+  const config = JSON.parse(fixture.manifest);
+  const overrideSource = "overrides.json";
+  const pastoralist = Object.assign({}, config.pastoralist, { overrideSource });
+  const packageManager = { name: "pnpm", version: "^12.0.0" };
+  const devEngines = { packageManager };
+  const manifest = JSON.stringify(Object.assign(config, { devEngines, pastoralist }));
+  const lock = fixture.lock.replace(
+    "version: 12.5.1",
+    "specifier: '^12.5.0'\n        version: 12.5.1",
+  );
+  const overridePath = join(fixture.root, overrideSource);
+  writeFileSync(fixture.path, manifest);
+  writeFileSync(fixture.lockPath, lock);
+  writeFileSync(overridePath, stalePnpmOverrides);
+  const configured = Object.assign({}, fixture, { manifest, lock, overridePath });
+  return configured;
+};
+
+test("strict security fails when the declared pnpm range cannot be resolved from the lockfile", async (t) => {
+  const fixture = createStalePnpmFixture(t);
+  const exit = t.mock.method(process, "exit", () => undefined as never);
+  captureStdout(t);
+  mockToolchainAdvisory(t);
+  const result = await actOnFixture(fixture, toolchainScanOptions);
+  assert.equal(result.success, false, JSON.stringify(result));
+  assert.match(result.errors[0], /devEngines\.packageManager.*pnpm@\^12\.0\.0.*lockfile/);
+  assert.equal(exit.mock.calls[0].arguments[0], 1);
+  assertUnchanged(fixture);
+  assert.equal(readFileSync(fixture.overridePath, "utf8"), stalePnpmOverrides);
+});
+
+test("a partial scan reports incomplete coverage when the only package is an unresolved pnpm pin", async (t) => {
+  const fixture = createDevEnginesPnpmFixture(t);
+  const lock = fixture.lock.replace("specifier: '^12.0.0'", "specifier: '^12.5.0'");
+  writeFileSync(fixture.lockPath, lock);
+  const warn = t.mock.method(console, "warn", () => {});
+  mockToolchainAdvisory(t);
+  const checker = new SecurityChecker({ provider: "osv", noCache: true });
+  const config = JSON.parse(fixture.manifest);
+  const { root } = fixture;
+  const result = await checker.checkSecurity(config, { root });
+  assert.equal(result.complete, false);
+  assert.equal(result.packagesScanned, 0);
+  assert.match(warn.mock.calls[0].arguments[0], /devEngines\.packageManager.*lockfile/);
+  assertUnchanged(Object.assign({}, fixture, { lock }));
+});
+
+const secondToolchainAlert: SecurityAlert = Object.assign({}, pnpmToolchainAlert, {
+  title: "Second toolchain advisory",
+  vulnerableVersions: ">=12.0.0 <12.11.0",
+  patchedVersion: "12.11.0",
+});
+
+const mockToolchainCandidates = (t: TestContext) => {
+  const queried = new Set<string>();
+  const advisories = [pnpmToolchainAlert, secondToolchainAlert];
+  t.mock.method(OSVProvider.prototype, "fetchAlerts", async (packages: SecurityPackage[]) => {
+    const pkg = packages.find(({ name }) => name === "pnpm");
+    const empty: SecurityAlert[] = [];
+    if (!pkg) return empty;
+    const { version } = pkg;
+    queried.add(version);
+    const matching = advisories.filter(({ vulnerableVersions }) =>
+      isVersionVulnerable(version, vulnerableVersions),
+    );
+    const alerts = matching.map((alert) => Object.assign({}, alert, { currentVersion: version }));
+    return alerts;
+  });
+  return queried;
+};
+
+test("pnpm best-case verifies a toolchain version that clears overlapping advisories", async (t) => {
+  const fixture = createPinnedPnpmFixture(t);
+  t.mock.method(process, "exit", () => undefined as never);
+  captureStdout(t);
+  const queried = mockToolchainCandidates(t);
+  const bestCase = { enabled: true };
+  const options = Object.assign({}, toolchainScanOptions, { bestCase });
+  const result = await actOnFixture(fixture, options);
+  assert.deepEqual(queried, new Set(["12.5.1", "12.10.0", "12.11.0"]));
+  assert.equal(result.securityAlerts.length, 2);
+  result.securityAlerts.forEach(({ fixNotice }) =>
+    assert.match(fixNotice ?? "", /to pnpm@12\.11\.0/),
+  );
+  assert.equal(result.appliedOverrides?.pnpm, undefined);
+  assertUnchanged(fixture);
+});
+
 test("pnpm counts retain genuine project dependencies on pnpm", (t) => {
   const fixture = createFixture(t, "pnpm", false);
   const lock = pnpmLock.replace("packageManagerDependencies:", "dependencies:");

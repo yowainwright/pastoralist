@@ -44,6 +44,12 @@ import {
   CACHE_NS_VERSIONS,
 } from "../../../utils/cache";
 
+type OSVPendingQuery = {
+  query: OSVPackageQuery;
+  vulnerabilities: Map<string, OSVPartialVulnerability>;
+  seenTokens: Set<string>;
+};
+
 const limitOSVDetails = createLimit(OSV_DETAIL_CONCURRENCY);
 
 export const clearOSVCache = (): void => {
@@ -131,13 +137,64 @@ export class OSVProvider {
     packages: Array<{ name: string; version: string }>,
     options: SecurityProviderScanOptions,
   ): Promise<OSVBatchResult[]> {
-    const response = await this.requestOSVBatch(this.createOSVQueries(packages));
+    const queries = this.createOSVQueries(packages);
+    const batchResults = await this.fetchOSVBatchPages(queries);
+    const enriched = this.enrichBatchResults(batchResults, options);
+    return enriched;
+  }
+
+  private async fetchOSVBatchPages(queries: OSVPackageQuery[]): Promise<OSVBatchApiResult[]> {
+    const entries = queries.map((query): OSVPendingQuery => {
+      const vulnerabilities = new Map<string, OSVPartialVulnerability>();
+      const seenTokens = new Set<string>();
+      const entry = { query, vulnerabilities, seenTokens };
+      return entry;
+    });
+    await this.fetchOSVBatchPage(entries);
+    const results = entries.map(({ vulnerabilities }) => {
+      const vulns = Array.from(vulnerabilities.values());
+      const result = { vulns };
+      return result;
+    });
+    return results;
+  }
+
+  private async fetchOSVBatchPage(pending: OSVPendingQuery[]): Promise<void> {
+    if (pending.length === 0) return;
+
+    const queries = pending.map(({ query }) => query);
+    const response = await this.requestOSVBatch(queries);
     const data: unknown = await response.json();
-    const batchResults = toOSVBatchApiResults(data);
-    const hasExpectedResultCount = batchResults.length === packages.length;
+    const results = toOSVBatchApiResults(data);
+    const hasExpectedResultCount = results.length === pending.length;
     if (!hasExpectedResultCount) throw new Error("OSV returned an incomplete batch response");
-    const fromOSVBatchAPI = this.enrichBatchResults(batchResults, options);
-    return fromOSVBatchAPI;
+
+    const next = results.flatMap((result, index) => {
+      const query = this.appendOSVBatchPage(pending[index], result);
+      const nextQueries = query ? [query] : [];
+      return nextQueries;
+    });
+    await this.fetchOSVBatchPage(next);
+  }
+
+  private appendOSVBatchPage(
+    entry: OSVPendingQuery,
+    page: OSVBatchApiResult,
+  ): OSVPendingQuery | undefined {
+    const { vulnerabilities, seenTokens } = entry;
+    const vulns = page.vulns ?? [];
+    for (const vulnerability of vulns) vulnerabilities.set(vulnerability.id, vulnerability);
+
+    const pageToken = page.next_page_token;
+    if (!pageToken) return;
+
+    const alreadySeen = seenTokens.has(pageToken);
+    if (alreadySeen) throw new Error("OSV returned a repeated page token");
+    seenTokens.add(pageToken);
+
+    const query = Object.assign({}, entry.query, { page_token: pageToken });
+    const next = { query, vulnerabilities, seenTokens };
+    return next;
   }
 
   private createOSVQueries(packages: Array<{ name: string; version: string }>): OSVPackageQuery[] {

@@ -142,7 +142,7 @@ const getBeforeAlerts = async (
     scanFullDependencyInventory,
   });
   const result = await securityChecker.checkSecurity(config, scanOptions);
-  const beforeAlerts = result.alerts;
+  const beforeAlerts = result.alerts.filter((alert) => !alert.toolchain);
   return beforeAlerts;
 };
 
@@ -173,7 +173,7 @@ const getAfterAlerts = (
   const scanAfterRemoval = async (root: string): Promise<SecurityAlert[]> => {
     const scanOptions = getRemovalScanOptions(config, options, root);
     const result = await securityChecker.checkSecurity(config, scanOptions);
-    const { alerts } = result;
+    const alerts = result.alerts.filter((alert) => !alert.toolchain);
     return alerts;
   };
   if (options.isTesting) {
@@ -434,14 +434,14 @@ export const verifyRemovals = async (
 };
 
 const toSecurityAlertSummary = (alert: SecurityAlert) => {
-  const { packageName, cves, description, patchedVersion, fixAvailable, fixNotice } = alert;
+  const { packageName, cves, description, patchedVersion, fixAvailable, fixNotice, toolchain } =
+    alert;
   const severity = alert.severity || "unknown";
   const summary = { packageName, severity, cves, description, patchedVersion, fixAvailable };
-  if (fixNotice) {
-    const reported = Object.assign({}, summary, { fixNotice });
-    return reported;
-  }
-  return summary;
+  const notice = fixNotice ? { fixNotice } : {};
+  const origin = toolchain ? { toolchain } : {};
+  const reported = Object.assign(summary, notice, origin);
+  return reported;
 };
 
 export const buildSecurityResult = (alerts: SecurityAlert[]): SecurityResultSummary => {
@@ -453,7 +453,8 @@ export const buildSecurityResult = (alerts: SecurityAlert[]): SecurityResultSumm
 };
 
 type SecurityFixIdentity = Pick<SecurityAlert, "packageName" | "cves" | "patchedVersion">;
-type SecurityAlertFixSummary = SecurityFixIdentity & { fixAvailable?: boolean };
+type SecurityAlertFixSummary = SecurityFixIdentity &
+  Partial<Pick<SecurityAlert, "fixAvailable" | "toolchain">>;
 type SecurityFixWorkflow = {
   securityPhase: {
     securityResult: Pick<SecurityResultSummary, "securityAlerts">;
@@ -533,6 +534,7 @@ const hasNewSecurityFixForAlert = (
   alert: SecurityAlertFixSummary,
   workflow: SecurityFixWorkflow,
 ): boolean => {
+  if (alert.toolchain) return false;
   const hasAvailablePatch = Boolean(alert.fixAvailable && alert.patchedVersion);
   if (!hasAvailablePatch) return false;
   const candidate = findSafeSecurityFix(alert, workflow);

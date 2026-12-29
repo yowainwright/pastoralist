@@ -78,6 +78,8 @@ import { resolveWorkspaceManifestPaths } from "../workspaces";
 import { fetchPackageDependencies } from "../../utils/npm";
 import { isSameReleaseLine } from "../../utils/semver";
 import { glob } from "../../utils/glob";
+import { readPackageManagerPin } from "../../mgrs";
+import type { PackageManagerPin, UnresolvedPackageManagerPin } from "../../mgrs/types";
 import { BACKUP_CACHE_DIR, DEFAULT_MEMORY_CACHE_TTL } from "../constants";
 import {
   applyBestCaseState,
@@ -283,6 +285,8 @@ type SecurityResolutionOutcome = {
 type SecurityResolutionScan = {
   complete: boolean;
   vulnerablePackages: SecurityAlert[];
+  toolchainAlerts: SecurityAlert[];
+  packagesScanned: number;
   updates: OverrideUpdate[];
   input: SecurityOverrideResolutionInput;
 };
@@ -290,6 +294,43 @@ type SecurityResolutionScan = {
 type SecurityAlertScan = {
   alerts: SecurityAlert[];
   complete: boolean;
+};
+
+type ToolchainScanInput = { complete: boolean; pin?: PackageManagerPin };
+
+type SecurityInventoryScan = SecurityAlertScan & {
+  toolchainAlerts: SecurityAlert[];
+  packagesScanned: number;
+};
+
+const matchesToolchain = (alert: SecurityAlert, pin: PackageManagerPin): boolean => {
+  const matches = alert.packageName === pin.name && alert.currentVersion === pin.version;
+  return matches;
+};
+
+const toolchainFixNotice = (pin: PackageManagerPin, version: string | undefined): string => {
+  const current = `${pin.name}@${pin.version}`;
+  const needsReview = !version || version === pin.version;
+  const review = `Review ${pin.manifestField} (${current})`;
+  if (needsReview) return review;
+  const notice = `Update ${pin.manifestField} from ${current} to ${pin.name}@${version}`;
+  return notice;
+};
+
+const annotateToolchainAlert = (
+  alert: SecurityAlert,
+  findings: SecurityAlert[],
+  pin: PackageManagerPin,
+  selected: string | undefined,
+): SecurityAlert => {
+  const candidate = selected ?? selectPatchedVersion(alert, findings);
+  const isSafe = selected !== undefined || (candidate && isSecurityTargetSafe(candidate, findings));
+  const version = isSafe ? candidate : undefined;
+  const fixNotice = toolchainFixNotice(pin, version);
+  const { manifestField, version: currentVersion } = pin;
+  const toolchain = { manifestField, version: currentVersion };
+  const annotated = Object.assign({}, alert, { fixNotice, toolchain });
+  return annotated;
 };
 
 const toRegistrySecurityPackage = (pkg: SecurityPackage): SecurityPackage => {
@@ -683,15 +724,17 @@ export class SecurityChecker {
     options: SecurityCheckRuntimeOptions,
   ): Promise<SecurityCheckResult> {
     const packages = this.extractPackagesForScan(config, options);
-    if (packages.length === 0) {
-      const result = this.emptySecurityResult();
+    const toolchain = this.resolveToolchainScan(config, options);
+    const empty = packages.length === 0 && !toolchain.pin;
+    if (empty) {
+      const result = this.emptySecurityResult(toolchain.complete);
       return result;
     }
 
-    const scan = await this.resolveSecurityScan(config, packages, options);
+    const scan = await this.resolveSecurityScan(config, packages, options, toolchain);
     const outcome = await this.resolveSecurityOutcome(config, scan.updates, scan.input);
     const updates = this.resolveResultUpdates(outcome, scan.updates, options);
-    const result = this.buildSecurityCheckResult(scan, outcome, updates, packages.length);
+    const result = this.buildSecurityCheckResult(scan, outcome, updates);
     return result;
   }
 
@@ -699,11 +742,11 @@ export class SecurityChecker {
     scan: SecurityResolutionScan,
     outcome: SecurityResolutionOutcome,
     updates: OverrideUpdate[],
-    packagesScanned: number,
   ): SecurityCheckResult {
     const { overrides } = outcome.prompted;
-    const alerts = this.addFixNotices(scan.vulnerablePackages, outcome.source.overrides);
-    const { complete } = scan;
+    const dependencyAlerts = this.addFixNotices(scan.vulnerablePackages, outcome.source.overrides);
+    const alerts = sortAlertsByPriority(dependencyAlerts.concat(scan.toolchainAlerts));
+    const { complete, packagesScanned } = scan;
     const result: SecurityCheckResult = {
       complete,
       alerts,
@@ -743,11 +786,11 @@ export class SecurityChecker {
     config: PastoralistJSON,
     installedPackages: SecurityPackage[],
     options: SecurityCheckRuntimeOptions,
+    toolchain: ToolchainScanInput,
   ): Promise<SecurityResolutionScan> {
-    const baseline = await this.resolveSecurityAlerts(installedPackages, options);
-    const { alerts: baselineAlerts, complete } = baseline;
+    const baseline = await this.scanSecurityInventory(installedPackages, options, toolchain);
+    const { alerts: baselineAlerts, complete, packagesScanned, toolchainAlerts } = baseline;
     const vulnerablePackages = this.resolveVulnerablePackages(baselineAlerts, options);
-    const latestVersions = await this.resolvePatchedVersions(vulnerablePackages, options);
     const updates = this.checkOverrideUpdates(config, baselineAlerts, options.packageJsonPath);
     const input = await this.createSecurityResolutionInput(
       config,
@@ -755,9 +798,109 @@ export class SecurityChecker {
       vulnerablePackages,
       options,
     );
-    input.latestVersions = latestVersions;
-    const securityResolutionScan = { complete, vulnerablePackages, updates, input };
+    const findings = { complete, packagesScanned, toolchainAlerts };
+    const securityResolutionScan = Object.assign(findings, { vulnerablePackages, updates, input });
     return securityResolutionScan;
+  }
+
+  private resolveToolchainScan(
+    config: PastoralistJSON,
+    options: SecurityCheckRuntimeOptions,
+  ): ToolchainScanInput {
+    const complete = { complete: true };
+    if (!this.requiresResolvedVersions()) return complete;
+    const root = this.resolveConfiguredPackageRoot(options);
+    const pin = readPackageManagerPin(config, root);
+    const excluded = pin && options.excludePackages?.includes(pin.name);
+    const skipScan = !pin || excluded;
+    if (skipScan) return complete;
+    if ("version" in pin) {
+      const resolved = Object.assign(complete, { pin });
+      return resolved;
+    }
+    const incomplete = this.reportUnresolvedToolchain(pin, options);
+    return incomplete;
+  }
+
+  private reportUnresolvedToolchain(
+    pin: UnresolvedPackageManagerPin,
+    options: SecurityCheckRuntimeOptions,
+  ): ToolchainScanInput {
+    const { manifestField, name, specifier } = pin;
+    const message = `Unable to resolve ${manifestField} (${name}@${specifier}) from the lockfile. Refresh the lockfile or pin an exact version.`;
+    const requiresCompleteScan = this.strict || options.requireCompleteScan;
+    if (requiresCompleteScan) throw new Error(message);
+    this.log.warn(message, "checkSecurity");
+    const incomplete = { complete: false };
+    return incomplete;
+  }
+
+  private async scanSecurityInventory(
+    packages: SecurityPackage[],
+    options: SecurityCheckRuntimeOptions,
+    toolchain: ToolchainScanInput,
+  ): Promise<SecurityInventoryScan> {
+    const { pin } = toolchain;
+    const inventory = pin ? filterSecurityInventory(packages.concat(pin), []) : packages;
+    const { length: packagesScanned } = inventory;
+    const { alerts: findings, complete } = await this.resolveSecurityAlerts(inventory, options);
+    const finished = complete && toolchain.complete;
+    const toolchainAlerts = pin ? await this.reportToolchainAlerts(findings, pin, options) : [];
+    const dependencyPin =
+      pin && packages.some(({ name, version }) => name === pin.name && version === pin.version);
+    const onlyToolchain = pin && !dependencyPin;
+    const alerts = onlyToolchain
+      ? findings.filter((alert) => !matchesToolchain(alert, pin))
+      : findings;
+    const result = { alerts, complete: finished, toolchainAlerts, packagesScanned };
+    return result;
+  }
+
+  private async reportToolchainAlerts(
+    alerts: SecurityAlert[],
+    pin: PackageManagerPin,
+    options: SecurityCheckRuntimeOptions,
+  ): Promise<SecurityAlert[]> {
+    const matched = alerts.filter((alert) => matchesToolchain(alert, pin));
+    const unique = deduplicateAlerts(matched);
+    const findings = this.filterAlertsBySeverity(unique, options);
+    const canEvaluate = this.shouldEvaluateToolchain(findings, options);
+    const selected = canEvaluate
+      ? await this.resolveToolchainTarget(pin, findings, options)
+      : undefined;
+    const reported = findings.map((alert) =>
+      annotateToolchainAlert(alert, findings, pin, selected),
+    );
+    return reported;
+  }
+
+  private shouldEvaluateToolchain(
+    vulnerablePackages: SecurityAlert[],
+    options: SecurityCheckRuntimeOptions,
+  ): boolean {
+    const enabled = this.isBestCaseEnabled(options) && !options.bestCaseEvaluator;
+    const supported = this.supportsBuiltInBestCase(options);
+    const canEvaluate = enabled && supported && vulnerablePackages.some(isPatchable);
+    return canEvaluate;
+  }
+
+  private async resolveToolchainTarget(
+    pin: PackageManagerPin,
+    vulnerablePackages: SecurityAlert[],
+    options: SecurityCheckRuntimeOptions,
+  ): Promise<string> {
+    const baselinePackages = [pin];
+    const evaluate = this.createBestCaseEvaluator(baselinePackages, options);
+    const latestVersions = await this.resolvePatchedVersions(vulnerablePackages, options);
+    const { bestCase: config } = options;
+    const policy = { baselinePackages, evaluate, config };
+    const candidateOptions = Object.assign(policy, { vulnerablePackages, latestVersions });
+    const { bestCase } = await optimizeSecurityOverrides(candidateOptions);
+    const { selectedState, selectedEvaluation } = bestCase;
+    const empty = selectedEvaluation.alerts.length === 0;
+    const target = empty ? selectedState[pin.name] : pin.version;
+    const result = target ?? pin.version;
+    return result;
   }
 
   private async createSecurityResolutionInput(
@@ -769,7 +912,7 @@ export class SecurityChecker {
     const root = this.resolveConfiguredPackageRoot(options);
     const fixOptions = Object.assign({}, options, { root });
     const fixContext = await resolveSecurityFixContext(config, vulnerablePackages, fixOptions);
-    const latestVersions = new Map<string, string>();
+    const latestVersions = await this.resolvePatchedVersions(vulnerablePackages, options);
     const resolvedPackageInventory = this.resolveBestCaseInventory(vulnerablePackages, options);
     const userOwnedVersions = new Map<string, string>();
     const state = { installedPackages, vulnerablePackages, options, fixContext };
@@ -855,13 +998,13 @@ export class SecurityChecker {
     return classified;
   }
 
-  private emptySecurityResult(): SecurityCheckResult {
+  private emptySecurityResult(complete: boolean): SecurityCheckResult {
     this.log.debug("No packages to check", "checkSecurity");
     const alerts: SecurityAlert[] = [];
     const overrides: SecurityOverride[] = [];
     const updates: OverrideUpdate[] = [];
     const result: SecurityCheckResult = {
-      complete: true,
+      complete,
       alerts,
       overrides,
       updates,

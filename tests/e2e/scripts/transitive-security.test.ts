@@ -76,14 +76,14 @@ const MANIFEST_PASTORALIST = { overrideSource: "overrides.json" };
 const MANIFEST_FIELDS = {
   name: "transitive-security-e2e",
   version: "1.0.0",
-  packageManager: "pnpm@12.2.1",
   dependencies: MANIFEST_DEPENDENCIES,
   workspaces: MANIFEST_WORKSPACES,
   pastoralist: MANIFEST_PASTORALIST,
 };
 const MANIFEST = JSON.stringify(MANIFEST_FIELDS);
 const EMPTY_OBJECT = {};
-const AUTO_FIX_PASTORALIST = { pastoralist: EMPTY_OBJECT };
+const WORKSPACE_OVERRIDE_SOURCE = { overrideSource: "pnpm-workspace.yaml" };
+const AUTO_FIX_PASTORALIST = { pastoralist: WORKSPACE_OVERRIDE_SOURCE };
 const AUTO_FIX_FIELDS = Object.assign({}, MANIFEST_FIELDS, AUTO_FIX_PASTORALIST);
 const AUTO_FIX_MANIFEST = JSON.stringify(AUTO_FIX_FIELDS);
 const PARENT_DEPENDENCIES = { lodash: "^4.17.0" };
@@ -279,7 +279,7 @@ const assertResult = (child: SpawnSyncReturns<string>, scenario: Scenario): CliR
   return result;
 };
 
-const assertQueriedInventory = (root: string, version: string) => {
+const assertQueriedDependencies = (root: string, version: string) => {
   const records = readFileSync(join(root, "queries.jsonl"), "utf8").trim().split("\n");
   const queries = records.flatMap((record) => JSON.parse(record) as OsvQuery[]);
   const pairs = queries.map(({ package: pkg, version: resolved }) => `${pkg.name}@${resolved}`);
@@ -312,7 +312,7 @@ const registerScenario = (scenario: Scenario) => {
     const files = createFixture(root, scenario.version);
     const child = runCli(root);
     assertResult(child, scenario);
-    assertQueriedInventory(root, scenario.version);
+    assertQueriedDependencies(root, scenario.version);
     assertFilesUnchanged(root, files);
   });
 };

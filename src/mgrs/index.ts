@@ -2,8 +2,16 @@ import { existsSync } from "fs";
 import { resolve } from "path";
 import { IS_DEBUGGING } from "../constants";
 import { logger } from "../observability";
-import type { JsManager, OverrideField, PackageManager } from "./types";
+import type { PastoralistJSON } from "../types";
+import type {
+  JsManager,
+  OverrideField,
+  PackageManager,
+  PackageManagerPin,
+  UnresolvedPackageManagerPin,
+} from "./types";
 import { COUNT_ORDER, DETECTION_ORDER } from "./constants";
+import { getDevPackageManager } from "./utils";
 import { bun } from "./bun";
 import { npm } from "./npm";
 import { pnpm } from "./pnpm";
@@ -32,6 +40,27 @@ export const getFullDependencyCount = (root: string = "./"): number => {
 };
 
 export const getJsManager = (name: PackageManager): JsManager => managers[name];
+
+export const readPackageManagerPin = (
+  config: PastoralistJSON,
+  root?: string,
+): PackageManagerPin | UnresolvedPackageManagerPin | undefined => {
+  const declaration = config.packageManager;
+  const topLevel = typeof declaration === "string";
+  const engine = topLevel ? undefined : getDevPackageManager(config);
+  const [name, specifier] = topLevel ? declaration.split("@") : [engine?.name, engine?.version];
+  const manager = COUNT_ORDER.find((candidate) => candidate === name);
+  const readPin = manager && getJsManager(manager).readToolchainPackage;
+  const validPin = readPin && typeof specifier === "string";
+  if (!validPin) return undefined;
+  const manifestField: PackageManagerPin["manifestField"] = topLevel
+    ? "packageManager"
+    : "devEngines.packageManager";
+  const pkg = readPin(specifier, root);
+  const unresolved = { name: manager, manifestField, specifier };
+  const pin = pkg ? Object.assign({}, pkg, { manifestField }) : unresolved;
+  return pin;
+};
 
 const hasFile = (root: string, files: readonly string[]): boolean =>
   files.some((file) => existsSync(resolve(root, file)));

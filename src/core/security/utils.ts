@@ -1045,7 +1045,10 @@ const isOSVBatchApiResult = (value: unknown): value is OSVBatchApiResult => {
   const isVulnsMissing = value.vulns === undefined;
   const isVulnsArray = Array.isArray(value.vulns);
   const hasValidVulns = isVulnsMissing || isVulnsArray;
-  return hasValidVulns;
+  const token = value.next_page_token;
+  const hasValidToken = token === undefined || typeof token === "string";
+  const isValid = hasValidVulns && hasValidToken;
+  return isValid;
 };
 
 const toOSVBatchApiResult = (value: unknown): OSVBatchApiResult => {

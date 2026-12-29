@@ -153,7 +153,6 @@ const TRANSITIVE_CLI_CONFIGPastoralist = { overrideSource: "overrides.json" };
 const TRANSITIVE_CLI_CONFIG = {
   name: "transitive-cli",
   version: "1.0.0",
-  packageManager: "pnpm@12.2.1",
   dependencies,
   workspaces,
   pastoralist: TRANSITIVE_CLI_CONFIGPastoralist,
@@ -179,10 +178,12 @@ const createTransitiveCliFixture = () => {
   return transitiveCliFixture;
 };
 
+const expectedTransitiveCliQueries = ["parent@1.0.0", "transitive@2.0.0", "transitive@3.0.0"];
+
 const createTransitiveBatchResponse = (init?: RequestInit): Response => {
   const { queries } = JSON.parse(String(init?.body)) as { queries: OSVPackageQuery[] };
   const pairs = queries.map(({ package: pkg, version: pkgVersion }) => `${pkg.name}@${pkgVersion}`);
-  assert.deepStrictEqual(pairs, ["parent@1.0.0", "transitive@2.0.0", "transitive@3.0.0"]);
+  assert.deepStrictEqual(pairs, expectedTransitiveCliQueries);
   const results = pairs.map((pair: string) => {
     if (pair !== "transitive@2.0.0") {
       const value = {};
@@ -5385,6 +5386,17 @@ test("verifyRemovals - blocks removed package when it remains vulnerable", async
     comparison?.reason,
     "Removed overrides still resolve to vulnerable packages: unused-pkg@1.0.0.",
   );
+});
+
+test("verifyRemovals - a toolchain alert allows removal of a same-name dependency override", async () => {
+  const config = createConfig({ pnpm: "2.0.0" });
+  const toolchain = { manifestField: "packageManager", version: "1.0.0" };
+  const finding = Object.assign(alert("pnpm", "high"), { toolchain });
+  const checker = createChecker([[finding], [finding]]);
+  const comparison = await verifyTestRemovals(config, checker);
+  assert.strictEqual(comparison?.status, "safe");
+  assert.deepStrictEqual(comparison?.allowedKeys, ["pnpm@2.0.0"]);
+  assert.strictEqual(comparison?.afterAlertCount, 0);
 });
 
 test("verifyRemovals - blocks cleanup when post-removal resolution fails", async () => {

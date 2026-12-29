@@ -5,6 +5,7 @@ import {
   parsePnpmLockGraph,
   parsePnpmLockTree,
   parsePnpmLockedPackages,
+  readPnpmToolchainPackage,
   resolvePnpmSource,
   stagePnpmWorkspace,
 } from "./utils";
@@ -24,6 +25,7 @@ export const pnpm: JsManager = {
   readGraph: parsePnpmLockGraph,
   readResolvedGraph: readPnpmResolvedGraph,
   readPackages: parsePnpmLockedPackages,
+  readToolchainPackage: readPnpmToolchainPackage,
   countPackages,
   resolveOverridePath: resolvePnpmSource,
   stageWorkspace: stagePnpmWorkspace,

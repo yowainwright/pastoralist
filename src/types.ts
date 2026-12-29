@@ -371,6 +371,7 @@ export interface PastoralistResult {
     patchedVersion?: string;
     fixAvailable?: boolean;
     fixNotice?: string;
+    toolchain?: SecurityAlert["toolchain"];
   }>;
   unusedOverrides?: string[];
   appliedOverrides?: Record<string, string>;

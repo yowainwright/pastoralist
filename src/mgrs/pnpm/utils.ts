@@ -16,11 +16,7 @@ import { IS_DEBUGGING } from "../../constants";
 import { logger } from "../../observability";
 import type { OverridesType, OverrideValue, PastoralistJSON, SecurityPackage } from "../../types";
 import type { DependencyGraph, DependencyGraphState } from "../types";
-import {
-  addDependencyParent,
-  filterAmbiguousDependencyEdges,
-  getPopulatedPackages,
-} from "../utils";
+import { addDependencyParent, filterAmbiguousDependencyEdges } from "../utils";
 import {
   PNPM_LOCK_FILENAME,
   PNPM_WORKSPACE_FILE,
@@ -101,13 +97,36 @@ const parsePnpmLockDocuments = (content: string): SecurityPackage[] => {
   return packages;
 };
 
+const isEmptyPnpmProjectDocument = (document: string): boolean => {
+  const { children: fields } = readLockSections(document);
+  const hasVersion = fields.has("lockfileVersion");
+  const hasPackageGraph = fields.has("packages") || fields.has("snapshots");
+  const importers = fields.get("importers");
+  const valid = hasVersion && !hasPackageGraph && importers?.children.size;
+  if (!valid) return false;
+  const empty = Array.from(importers.children.values()).every(
+    ({ value, children }) => value === "{}" && children.size === 0,
+  );
+  return empty;
+};
+
+const hasOnlyPnpmToolchain = (content: string): boolean => {
+  const documents = splitPnpmLockDocuments(content);
+  const project = documents.filter((document) => !isPnpmPackageManagerDocument(document));
+  const hasManager = project.length < documents.length;
+  const onlyToolchain = hasManager && project.every(isEmptyPnpmProjectDocument);
+  return onlyToolchain;
+};
+
 export const parsePnpmLockedPackages = (root: string): SecurityPackage[] | undefined => {
   const lockPath = resolve(root, PNPM_LOCK_FILENAME);
   if (!fs.existsSync(lockPath)) return undefined;
   try {
     const content = fs.readFileSync(lockPath, "utf8");
-    const packages = getPopulatedPackages(parsePnpmLockDocuments(content));
-    return packages;
+    const packages = parsePnpmLockDocuments(content);
+    const readable = packages.length > 0 || hasOnlyPnpmToolchain(content);
+    if (readable) return packages;
+    return undefined;
   } catch {
     log.debug("Could not read package inventory", "parsePnpmLockedPackages", lockPath);
     return undefined;
@@ -224,6 +243,20 @@ const readLockedPnpmVersion = (root: string, specifier: string): string | undefi
   if (versions.length !== 1) return undefined;
   const [version] = versions;
   return version;
+};
+
+export const readPnpmToolchainPackage = (
+  specifier: string,
+  root?: string,
+): SecurityPackage | undefined => {
+  const exact = PNPM_EXACT_VERSION.test(specifier);
+  const lookupRoot = !exact && root;
+  const resolved = lookupRoot ? readLockedPnpmVersion(lookupRoot, specifier) : specifier;
+  const valid = resolved && PNPM_EXACT_VERSION.test(resolved);
+  if (!valid) return undefined;
+  const [version] = resolved.split("+");
+  const pkg = { name: "pnpm", version };
+  return pkg;
 };
 
 const usesPnpmWorkspaceConfig = (config: PastoralistJSON, root: string): boolean => {

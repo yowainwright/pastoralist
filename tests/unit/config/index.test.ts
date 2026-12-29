@@ -396,11 +396,40 @@ const CJS_CONFIG = `
     };
   `;
 
-test("loadExternalConfig - loads JS config file", async () => {
+test("loadExternalConfig - warns when CommonJS .js config uses an inherited ESM package scope", async (t) => {
   await withTestDir(async () => {
+    const warn = t.mock.method(console, "warn", () => {});
+    writeConfigFile("package.json", '{"type":"module"}');
+    const project = resolve(testDir, "project");
+    mkdirSync(project);
+    writeFileSync(resolve(project, "pastoralist.config.js"), CJS_CONFIG);
+
+    const config = await loadExternalConfig(project);
+    assert.deepStrictEqual(config?.depPaths, PACKAGE_DEP_PATHS);
+    assert.strictEqual(warn.mock.callCount(), 1);
+    const [message] = warn.mock.calls[0].arguments;
+    assert.match(message, /deprecated.*rename.*pastoralist\.config\.cjs/i);
+  });
+});
+
+test("loadExternalConfig - loads CommonJS .js in a CommonJS package without a warning", async (t) => {
+  await withTestDir(async () => {
+    const warn = t.mock.method(console, "warn", () => {});
+    writeConfigFile("package.json", '{"type":"commonjs"}');
     const config = await loadWrittenConfig("pastoralist.config.js", CJS_CONFIG);
     assert.notStrictEqual(config, undefined);
     assert.deepStrictEqual(config?.depPaths, PACKAGE_DEP_PATHS);
+    assert.strictEqual(warn.mock.callCount(), 0);
+  });
+});
+
+test("loadExternalConfig - loads .cjs in an ESM package without a warning", async (t) => {
+  await withTestDir(async () => {
+    const warn = t.mock.method(console, "warn", () => {});
+    writeConfigFile("package.json", '{"type":"module"}');
+    const config = await loadWrittenConfig("pastoralist.config.cjs", CJS_CONFIG);
+    assert.deepStrictEqual(config?.depPaths, PACKAGE_DEP_PATHS);
+    assert.strictEqual(warn.mock.callCount(), 0);
   });
 });
 
@@ -448,6 +477,16 @@ test("loadExternalConfig - ignores TypeScript config files", async () => {
 });
 
 const ESM_CONFIG = `export default { depPaths: ["apps/*/package.json"] };\n`;
+
+test("loadExternalConfig - loads ESM .js in an ESM package without a warning", async (t) => {
+  await withTestDir(async () => {
+    const warn = t.mock.method(console, "warn", () => {});
+    writeConfigFile("package.json", '{"type":"module"}');
+    const config = await loadWrittenConfig("pastoralist.config.js", ESM_CONFIG);
+    assert.deepStrictEqual(config?.depPaths, APP_DEP_PATHS);
+    assert.strictEqual(warn.mock.callCount(), 0);
+  });
+});
 
 test("loadExternalConfig - loads ESM config file", async () => {
   await withTestDir(async () => {

@@ -6,7 +6,7 @@ import type { OSVVersionEvent, OSVVulnerability } from "../../../../../src/types
 
 type OSVProviderOptions = NonNullable<ConstructorParameters<typeof OSVProvider>[0]>;
 type OSVTestVulnerability = OSVVulnerability & { database_specific?: { severity?: string } };
-type FetchMock = (url: string) => Promise<Response>;
+type FetchMock = (url: string, init?: RequestInit) => Promise<Response>;
 type TestPackage = { name: string; version: string };
 
 const BATCH_URL_MARKER = "querybatch";
@@ -239,6 +239,65 @@ test("fetchAlerts - should handle multiple packages", async () => {
 
   assert.strictEqual(alerts.length, 1);
   assert.strictEqual(alerts[0].packageName, "lodash");
+});
+
+const SECOND_PAGE_VULN = createVulnerability({ summary: "Second-page advisory" });
+
+const paginatedBatchFetch = (url: string, init?: RequestInit) => {
+  const isFirstAdvisory = url.endsWith(GOOD_VULN_ID);
+  if (isFirstAdvisory) {
+    const response = okResponse(GOOD_VULN);
+    return response;
+  }
+  const isSecondAdvisory = url.endsWith(VULN_ID);
+  if (isSecondAdvisory) {
+    const response = okResponse(SECOND_PAGE_VULN);
+    return response;
+  }
+  const response = paginatedBatchResponse(init);
+  return response;
+};
+
+const paginatedBatchResponse = (init?: RequestInit) => {
+  const { queries } = JSON.parse(String(init?.body));
+  const firstPage = queries.length === 2;
+  if (firstPage) {
+    const results = [batchResult([GOOD_VULN_ID]), { next_page_token: "next-page" }];
+    const response = okResponse(batchBody(results));
+    return response;
+  }
+
+  const { name, version } = TEST_PACKAGE;
+  const pkg = { name, ecosystem: "npm" };
+  const nextQuery = { package: pkg, version, page_token: "next-page" };
+  assert.deepStrictEqual(queries, [nextQuery]);
+  const response = okResponse(batchBody([batchResult([VULN_ID])]));
+  return response;
+};
+
+test("fetchAlerts - follows page tokens for the unfinished packages", async () => {
+  const packages = [LODASH_PACKAGE, TEST_PACKAGE];
+  const alerts = await fetchAlertsWith(paginatedBatchFetch, packages, STRICT_OPTIONS);
+
+  const reportedPackages = alerts.map((alert) => alert.packageName);
+  assert.deepStrictEqual(reportedPackages, [LODASH_PACKAGE.name, TEST_PACKAGE.name]);
+  assert.strictEqual(alerts[1].title, SECOND_PAGE_VULN.summary);
+});
+
+test("fetchAlerts - rejects a repeated OSV page token in strict mode", async () => {
+  const body = batchBody([{ next_page_token: "repeated" }]);
+  const fetchPage = mock(() => {
+    const exceededPageLimit = fetchPage.mock.callCount() > 2;
+    if (exceededPageLimit) throw new Error("Unexpected extra page");
+    const response = okResponse(body);
+    return response;
+  });
+  const retryOptions = { retries: 0 };
+  const options = { strict: true, retryOptions };
+  const alerts = fetchAlertsWith(fetchPage, [TEST_PACKAGE], options);
+
+  await assert.rejects(alerts, errorIncludes("OSV returned a repeated page token"));
+  assert.strictEqual(fetchPage.mock.callCount(), 2);
 });
 
 test("fetchAlerts - should handle fetch errors gracefully", async () => {

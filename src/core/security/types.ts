@@ -25,6 +25,7 @@ export interface SecurityAlert {
   epss?: number;
   sources?: SecurityProviderType[];
   fixNotice?: string;
+  toolchain?: { manifestField: string; version: string };
 }
 
 export type PatchableAlert = SecurityAlert & { patchedVersion: string };
@@ -318,6 +319,7 @@ export interface OSVPackageQuery {
     ecosystem: "npm";
   };
   version: string;
+  page_token?: string;
 }
 
 export interface OSVPartialVulnerability {
@@ -330,6 +332,7 @@ export interface OSVBatchResult {
 
 export interface OSVBatchApiResult {
   vulns?: OSVPartialVulnerability[];
+  next_page_token?: string;
 }
 
 export interface OSVSeverityVulnerability extends OSVVulnerability {

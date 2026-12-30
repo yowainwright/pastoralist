@@ -2,6 +2,24 @@
 
 Start with one behavior a user can observe. Describe the input, the result you expect, and which files must stay untouched. For example, after an npm refresh, a Maven entry should still have its original note.
 
+## The appendix
+
+The appendix normalizes dependency overrides from different package managers into one format. Use the same ledger fields across managers. Expanded entries record the date in `ledger.addedDate` and a supplied reason in `ledger.reason`. Store manager-specific details, such as the source manifest, in `native`.
+
+| Storage                                                        | Appendix location                 |
+| -------------------------------------------------------------- | --------------------------------- |
+| Inline in `package.json`                                       | `pastoralist.appendix`            |
+| `.pastoralistrc`, `.pastoralistrc.json`, or `pastoralist.json` | Top-level `appendix`              |
+| A JSON file selected by `appendixSource`                       | Top-level `appendix` in that file |
+
+Set `appendixSource` inside the `pastoralist` object in `package.json`, or at the top level of a standalone config or a JavaScript config export. For example, `"appendixSource": "config/ledger.json"` stores the appendix in `config/ledger.json` relative to the configuration root. See the [configuration examples](../app/src/content/docs/configuration.mdx#workspace-paths-and-external-sources).
+
+### Designing config support
+
+Let users keep the same `pastoralist` object in the format their project already uses. When adding JSON, YAML, or TOML sources, use the same validation and appendix code and reuse the dependencies already in the project. Discover dedicated Pastoralist config files automatically and let users point the CLI at shared files such as `mise.toml`.
+
+For structured data files, write the appendix back into the selected file and preserve unrelated settings and comments. Honor `appendixSource` when the user chooses a separate destination. For settings supplied by a Makefile or TypeScript config, keep the generated appendix in a separate data file.
+
 ## Set up locally
 
 Use Node 26 and the pnpm version pinned in [package.json](../package.json). From the repository root, run

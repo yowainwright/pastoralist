@@ -50,6 +50,7 @@ import {
   carryExistingLedgers,
   dropSupersededUnusedDependents,
   mergeAppendixDependents,
+  mergeOverrideReasons,
   normalizeAppendix,
 } from "../appendix/utils";
 import {
@@ -199,12 +200,14 @@ const buildWorkspaceContext = (ctx: UpdateContext, packageJsonFiles: string[]): 
 
 const createWorkspaceAppendixOptions = (ctx: UpdateContext, files: string[]) => {
   const graphContext = resolveDependencyGraphContext(ctx, files);
-  const dependencyContext = pick(graphContext, [
+  const dependencies = pick(graphContext, [
     "dependencyTree",
     "dependencyGraph",
     "dependencyGraphAmbiguousParents",
     "dependencyTracking",
   ]);
+  const ledgerOptions = pick(ctx.options, ["manualOverrideReasons", "addedDate"]);
+  const dependencyContext = Object.assign({}, dependencies, ledgerOptions);
   const workspaceOptions = { constructAppendix, dependencyContext };
   const result = { graphContext, workspaceOptions };
   return result;
@@ -259,7 +262,14 @@ const buildMavenEntry = (ctx: UpdateContext, declaration: MavenDeclaration) => {
   const dependencies = ctx.config?.dependencies ?? {};
   const manifests = owners ? Array.from(owners) : [{ name, dependencies }];
   const dependents = mavenDependents(declaration, manifests);
-  const entry = buildAppendixItem(dependents, undefined, undefined, {}, ctx.options.addedDate);
+  const { addedDate, manualOverrideReasons } = ctx.options;
+  const reason = mergeOverrideReasons(
+    declaration.name,
+    undefined,
+    undefined,
+    manualOverrideReasons,
+  );
+  const entry = buildAppendixItem(dependents, undefined, reason, {}, addedDate);
   return entry;
 };
 

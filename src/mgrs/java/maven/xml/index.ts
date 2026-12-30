@@ -9,6 +9,7 @@ type XmlState = { stack: XmlElement[]; root?: XmlElement; offset: number };
 
 const XML_TOKENS =
   /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[\s\S]*?>|<\/([A-Za-z_][\w.:-]*)\s*>|<([A-Za-z_][\w.:-]*)((?:\s+[A-Za-z_][\w.:-]*\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)/g;
+const XML_ATTRIBUTES = /\s+([A-Za-z_][\w.:-]*)\s*=\s*(?:"[^"]*"|'[^']*')/g;
 const XML_ENTITIES: Record<string, string> = {
   lt: "<",
   gt: ">",
@@ -77,13 +78,22 @@ const appendXmlText = (state: XmlState, text: string, encoded: boolean): void =>
   parent.text = parent.text + decoded;
 };
 
+const validateXmlAttributes = (source: string): void => {
+  const names = new Set<string>();
+  for (const [, name] of source.matchAll(XML_ATTRIBUTES)) {
+    if (names.has(name)) throw new Error(`Duplicate XML attribute: ${name}`);
+    names.add(name);
+  }
+  decodeXmlEntities(source);
+};
+
 const openXmlElement = (
   state: XmlState,
   name: string,
   attributeSource: string,
   selfClosing: boolean,
 ): void => {
-  decodeXmlEntities(attributeSource);
+  validateXmlAttributes(attributeSource);
   const local = localName(name);
   const children: XmlElement[] = [];
   const element: XmlElement = { name: local, qualifiedName: name, children, text: "" };

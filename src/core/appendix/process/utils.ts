@@ -277,7 +277,6 @@ const createPackageAppendixMetadata = (packageJSON: PastoralistJSON, overrides: 
     overrides,
     packageName,
     securityOverrideDetails: undefined,
-    manualOverrideReasons: undefined,
     onlyUsedOverrides: true,
   };
   return metadata;
@@ -294,6 +293,8 @@ export const createPackageAppendixOptions = (
     "dependencyGraph",
     "dependencyGraphAmbiguousParents",
     "trackedDependencies",
+    "manualOverrideReasons",
+    "addedDate",
   ]);
   const metadata = createPackageAppendixMetadata(packageJSON, overrides);
   const result = Object.assign({}, deps, context, metadata);

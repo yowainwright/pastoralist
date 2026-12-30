@@ -604,7 +604,9 @@ export const mergeAppendixDependents = (
   const existing = currentAppendix[key];
   const mergedDependents = Object.assign({}, existing?.dependents, value.dependents);
   const dependentsUpdate = { dependents: mergedDependents };
-  const mergedItem: AppendixItem = Object.assign({}, existing, dependentsUpdate);
+  const ledger = existing?.ledger ?? value.ledger;
+  const ledgerUpdate = ledger ? { ledger } : undefined;
+  const mergedItem: AppendixItem = Object.assign({}, existing, dependentsUpdate, ledgerUpdate);
   const appendixDependents = Object.assign({}, currentAppendix, { [key]: mergedItem });
   return appendixDependents;
 };

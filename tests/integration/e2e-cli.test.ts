@@ -1266,6 +1266,26 @@ test("maven: tracks managed dependencies and BOMs without changing the POM", asy
   assert.equal(existsSync(join(TEST_DIR, "package.json")), false);
 });
 
+test("maven: saves the manual override reason in the standard ledger", async (t) => {
+  const path = "pom.xml";
+  const target = join(TEST_DIR, ".pastoralistrc");
+  const reason = "Keep compatibility with the service";
+  const manualOverrideReasons = { "org.example:library": reason };
+  writeFileSync(join(TEST_DIR, path), MAVEN_POM);
+  const first = await runNativeFixture(t, TEST_DIR, { path, manualOverrideReasons });
+  assert.equal(first.success, true, first.errors.join("\n"));
+  const saved = readFileSync(target, "utf8");
+  const { appendix } = JSON.parse(saved);
+  const [library] = first.nativeDeclarations!;
+  const { ledger } = appendix[library.key];
+  assert.match(ledger.addedDate, /^\d{4}-\d{2}-\d{2}T/);
+  assert.equal(ledger.reason, reason);
+  const second = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(second.success, true, second.errors.join("\n"));
+  assert.equal(second.updated, false);
+  assert.equal(readFileSync(target, "utf8"), saved);
+});
+
 const createMavenChild = () => {
   const path = "child/pom.xml";
   const directory = join(TEST_DIR, "child");
@@ -2689,6 +2709,24 @@ test("e2e: processes package with single override", async () => {
   assert.strictEqual(addedDate >= before && addedDate <= after, true);
 });
 
+test("e2e: workspace-only overrides save manual reasons in the root ledger", async (t) => {
+  const workspaces = ["packages/*"];
+  const path = createFixture("workspace-reason", { name: "root", version: "1.0.0", workspaces });
+  const root = dirname(path);
+  const member = join(root, "packages/member");
+  mkdirSync(member, { recursive: true });
+  const dependencies = { lodash: "^4.17.0" };
+  const overrides = { lodash: "4.17.21" };
+  const manifest = { name: "member", version: "1.0.0", dependencies, overrides };
+  writeFileSync(join(member, "package.json"), JSON.stringify(manifest));
+  const reason = "Keep the workspace member compatible";
+  const manualOverrideReasons = { lodash: reason };
+  const result = await runNativeFixture(t, root, { path, manualOverrideReasons });
+  assert.equal(result.success, true, result.errors.join("\n"));
+  const { pastoralist } = JSON.parse(readFileSync(path, "utf8"));
+  assert.equal(pastoralist.appendix["lodash@4.17.21"].ledger?.reason, reason);
+});
+
 test("e2e: processes package with nested override", async () => {
   const pkgPath = createFixture("nested-override", nestedOverrideManifest);
 
@@ -3335,12 +3373,16 @@ test("e2e: non-override pastoralist config preserved after cleanup", async () =>
 
 test("uv: workspace members share root overrides", async (t) => {
   const fixture = createUvWorkspaceFixture();
-  const result = await runNativeFixture(t, fixture.root);
+  const reason = "Keep workspace clients compatible";
+  const manualOverrideReasons = { urllib3: reason };
+  const result = await runNativeFixture(t, fixture.root, { manualOverrideReasons });
   assert.equal(result.success, true, result.errors.join("\n"));
   assert.equal(result.overrideCount, 1);
   assert.equal(result.hasUnusedOverrides, false);
   const config = JSON.parse(readFileSync(fixture.configPath, "utf8"));
-  assert.equal(config.appendix["urllib3@==2.8.0"].native.source, "pyproject.toml");
+  const entry = config.appendix["urllib3@==2.8.0"];
+  assert.equal(entry.native.source, "pyproject.toml");
+  assert.equal(entry.ledger?.reason, reason);
   const selected = await runNativeFixture(t, fixture.root, { path: "packages/one/pyproject.toml" });
   assert.equal(selected.success, true, selected.errors.join("\n"));
   assert.equal(selected.overrideCount, 1);

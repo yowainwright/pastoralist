@@ -213,7 +213,8 @@ export type AppendixDependencyContext = Pick<
   | "dependencyGraphAmbiguousParents"
   | "dependencyTracking"
   | "trackedDependencies"
->;
+> &
+  Pick<Options, "manualOverrideReasons" | "addedDate">;
 
 export interface SecurityOptions {
   checkSecurity?: boolean;

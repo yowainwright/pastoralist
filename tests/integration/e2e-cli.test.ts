@@ -1439,6 +1439,25 @@ test("maven: a missing dependencies wrapper preserves the managed ledger", async
   assert.equal(readFileSync(target, "utf8"), saved);
 });
 
+test("maven: duplicate XML attributes leave the saved appendix unchanged", async (t) => {
+  const path = "pom.xml";
+  const file = join(TEST_DIR, path);
+  const target = join(TEST_DIR, ".pastoralistrc");
+  writeFileSync(file, MAVEN_POM);
+  const tracked = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(tracked.success, true, tracked.errors.join("\n"));
+  const saved = readFileSync(target, "utf8");
+  const malformed = MAVEN_POM.replace(
+    /<dependencyManagement>[\s\S]*?<\/dependencyManagement>/,
+    `<dependencyManagement marker="old" marker='new'><dependencies/></dependencyManagement>`,
+  );
+  writeFileSync(file, malformed);
+  const result = await runNativeFixture(t, TEST_DIR, { path });
+  assert.equal(result.success, false);
+  assert.match(result.errors.join("\n"), /Duplicate XML attribute: marker/);
+  assert.equal(readFileSync(target, "utf8"), saved);
+});
+
 test("maven: direct dependency matching includes type and classifier", async (t) => {
   const path = "pom.xml";
   const scope = "<type>test-jar</type><classifier>tests</classifier>";

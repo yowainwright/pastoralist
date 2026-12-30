@@ -304,15 +304,25 @@ type SecurityInventoryScan = SecurityAlertScan & {
 };
 
 const matchesToolchain = (alert: SecurityAlert, pin: PackageManagerPin): boolean => {
-  const matches = alert.packageName === pin.name && alert.currentVersion === pin.version;
+  const registryName = alert.registryName ?? alert.packageName;
+  const matchesName = alert.packageName === pin.name && registryName === pin.name;
+  const matches = matchesName && alert.currentVersion === pin.version;
+  return matches;
+};
+
+const hasToolchainDependency = (packages: SecurityPackage[], pin: PackageManagerPin): boolean => {
+  const matches = packages.some(({ name, version, registryName = name }) => {
+    const matchesName = name === pin.name && registryName === pin.name;
+    const matchesPin = matchesName && version === pin.version;
+    return matchesPin;
+  });
   return matches;
 };
 
 const toolchainFixNotice = (pin: PackageManagerPin, version: string | undefined): string => {
   const current = `${pin.name}@${pin.version}`;
-  const needsReview = !version || version === pin.version;
   const review = `Review ${pin.manifestField} (${current})`;
-  if (needsReview) return review;
+  if (!version) return review;
   const notice = `Update ${pin.manifestField} from ${current} to ${pin.name}@${version}`;
   return notice;
 };
@@ -325,11 +335,14 @@ const annotateToolchainAlert = (
 ): SecurityAlert => {
   const candidate = selected ?? selectPatchedVersion(alert, findings);
   const isSafe = selected !== undefined || (candidate && isSecurityTargetSafe(candidate, findings));
-  const version = isSafe ? candidate : undefined;
-  const fixNotice = toolchainFixNotice(pin, version);
+  const canUpgrade = isSafe && candidate !== pin.version;
+  const patchedVersion = canUpgrade ? candidate : undefined;
+  const fixAvailable = patchedVersion !== undefined;
+  const fixNotice = toolchainFixNotice(pin, patchedVersion);
   const { manifestField, version: currentVersion } = pin;
   const toolchain = { manifestField, version: currentVersion };
-  const annotated = Object.assign({}, alert, { fixNotice, toolchain });
+  const fix = { patchedVersion, fixAvailable, fixNotice };
+  const annotated = Object.assign({}, alert, fix, { toolchain });
   return annotated;
 };
 
@@ -352,12 +365,14 @@ const groupRegistryPackages = (packages: SecurityPackage[]) => {
 };
 
 const rebindRegistryAlert = (alert: SecurityAlert, groups: Map<string, SecurityPackage[]>) => {
-  const key = `${alert.packageName}@${alert.currentVersion}`;
+  const { packageName: registryName, currentVersion } = alert;
+  const key = `${registryName}@${currentVersion}`;
   const matches = groups.get(key);
   const original = [alert];
   if (!matches) return original;
   const rebound = matches.map(({ name: packageName }) => {
-    const renamed = Object.assign({}, alert, { packageName });
+    if (packageName === registryName) return alert;
+    const renamed = Object.assign({}, alert, { packageName, registryName });
     return renamed;
   });
   return rebound;
@@ -846,9 +861,7 @@ export class SecurityChecker {
     const { alerts: findings, complete } = await this.resolveSecurityAlerts(inventory, options);
     const finished = complete && toolchain.complete;
     const toolchainAlerts = pin ? await this.reportToolchainAlerts(findings, pin, options) : [];
-    const dependencyPin =
-      pin && packages.some(({ name, version }) => name === pin.name && version === pin.version);
-    const onlyToolchain = pin && !dependencyPin;
+    const onlyToolchain = pin && !hasToolchainDependency(packages, pin);
     const alerts = onlyToolchain
       ? findings.filter((alert) => !matchesToolchain(alert, pin))
       : findings;

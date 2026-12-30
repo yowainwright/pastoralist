@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,6 +18,7 @@ import { clearConfigCache } from "../../../src/config";
 import { clearHintCache } from "../../../src/dx";
 import { getFullDependencyCount } from "../../../src/mgrs";
 import { SecurityProviderPermissionError, type Options } from "../../../src/types";
+import { DiskCache, hashLockfile } from "../../../src/utils/cache";
 
 const pnpmLock = [
   "---",
@@ -919,6 +921,46 @@ test("library callers can inspect incomplete permission scans", async (t) => {
   assertUnchanged(fixture);
 });
 
+const alphaAdvisory: SecurityAlert = {
+  packageName: "alpha",
+  currentVersion: "1.0.0",
+  vulnerableVersions: "<1.0.1",
+  patchedVersion: "1.0.1",
+  severity: "high",
+  title: "Example advisory",
+  fixAvailable: true,
+};
+
+const seedPrePaginationCache = (root: string, cacheDir: string) => {
+  const lockHash = hashLockfile(root);
+  const scanHash = createHash("sha256")
+    .update("osv:strict:alpha:alpha@1.0.0")
+    .digest("hex")
+    .slice(0, 16);
+  const oldCache = new DiskCache<SecurityAlert[]>("alerts", {
+    dir: cacheDir,
+    ttl: 60000,
+    version: 4,
+  });
+  oldCache.set(`alerts:${lockHash}:${scanHash}`, []);
+};
+
+test("security checks refresh alert entries written before OSV pagination", async (t) => {
+  const fixture = createFixture(t, "npm");
+  const { root, cacheDir } = fixture;
+  seedPrePaginationCache(root, cacheDir);
+  const fetchAlerts = t.mock.method(OSVProvider.prototype, "fetchAlerts", async () => [
+    alphaAdvisory,
+  ]);
+  const checker = new SecurityChecker({ provider: "osv", strict: true, cacheDir });
+  const result = await checker.checkSecurity(JSON.parse(fixture.manifest), {
+    root,
+    requireCompleteScan: true,
+  });
+  assert.equal(fetchAlerts.mock.callCount(), 1);
+  assert.equal(result.alerts[0]?.title, alphaAdvisory.title);
+});
+
 const pnpmToolchainAlert: SecurityAlert = {
   packageName: "pnpm",
   currentVersion: "12.5.1",
@@ -973,6 +1015,56 @@ test("pnpm security reports the vulnerable toolchain pin as a manifest upgrade",
   assertUnchanged(fixture);
 });
 
+const createAliasedPnpmFixture = (t: TestContext) => {
+  const fixture = createFixture(t, "npm");
+  const packageManager = "pnpm@1.0.0";
+  const dependencies = { pnpm: "npm:alpha@1.0.0" };
+  const manifest = JSON.stringify(
+    Object.assign(JSON.parse(fixture.manifest), { packageManager, dependencies }),
+  );
+  const root = { dependencies };
+  const alias = { name: "alpha", version: "1.0.0" };
+  const packages = { "": root, "node_modules/pnpm": alias };
+  const lock = JSON.stringify({ lockfileVersion: 3, packages });
+  writeFileSync(fixture.path, manifest);
+  writeFileSync(fixture.lockPath, lock);
+  const configured = Object.assign({}, fixture, { manifest, lock });
+  return configured;
+};
+
+const aliasedPnpmScenarios = [
+  {
+    name: "an advisory on the alias flags only the dependency",
+    packageName: "alpha",
+    field: undefined,
+  },
+  {
+    name: "an advisory on the pin flags only the toolchain",
+    packageName: "pnpm",
+    field: "packageManager",
+  },
+];
+
+aliasedPnpmScenarios.forEach(({ name, packageName, field }) => {
+  test(name, async (t) => {
+    const fixture = createAliasedPnpmFixture(t);
+    t.mock.method(process, "exit", () => undefined as never);
+    captureStdout(t);
+    const advisory = Object.assign({}, alphaAdvisory, { packageName });
+    t.mock.method(OSVProvider.prototype, "fetchAlerts", async (packages: SecurityPackage[]) => {
+      const matches = packages.some(({ name: queriedName }) => queriedName === packageName);
+      const alerts = matches ? [advisory] : [];
+      return alerts;
+    });
+    const result = await actOnFixture(fixture, toolchainScanOptions);
+    assert.equal(result.securityAlertCount, 1);
+    const [alert] = result.securityAlerts;
+    assert.equal(alert.packageName, "pnpm");
+    assert.equal(alert.toolchain?.manifestField, field);
+    assertUnchanged(fixture);
+  });
+});
+
 test("a pnpm dependency override leaves the toolchain advisory open", async (t) => {
   const fixture = createPinnedPnpmFixture(t);
   const lock = fixture.lock.replace("packageManagerDependencies:", "dependencies:");
@@ -1024,6 +1116,21 @@ test("a toolchain-only project scans the pnpm version resolved for devEngines", 
   });
   assert.equal(exit.mock.calls[0].arguments[0], 1);
   assertUnchanged(fixture);
+});
+
+test("strict security rejects a pnpm lockfile missing the project document", async (t) => {
+  const fixture = createDevEnginesPnpmFixture(t);
+  const [lock] = fixture.lock.split("\n---\n");
+  writeFileSync(fixture.lockPath, lock);
+  const exit = t.mock.method(process, "exit", () => undefined as never);
+  captureStdout(t);
+  const fetchAlerts = t.mock.method(OSVProvider.prototype, "fetchAlerts", async () => []);
+  const result = await actOnFixture(fixture, toolchainScanOptions);
+  assert.equal(result.success, false, JSON.stringify(result));
+  assert.match(result.errors[0], /Unable to read installed package versions from the lockfile/);
+  assert.equal(exit.mock.calls[0].arguments[0], 1);
+  assert.equal(fetchAlerts.mock.callCount(), 0);
+  assertUnchanged(Object.assign({}, fixture, { lock }));
 });
 
 const stalePnpmOverrides = '{"overrides":{}}';
@@ -1111,6 +1218,10 @@ test("pnpm best-case verifies a toolchain version that clears overlapping adviso
   const result = await actOnFixture(fixture, options);
   assert.deepEqual(queried, new Set(["12.5.1", "12.10.0", "12.11.0"]));
   assert.equal(result.securityAlerts.length, 2);
+  assert.deepEqual(
+    result.securityAlerts.map(({ patchedVersion }) => patchedVersion),
+    ["12.11.0", "12.11.0"],
+  );
   result.securityAlerts.forEach(({ fixNotice }) =>
     assert.match(fixNotice ?? "", /to pnpm@12\.11\.0/),
   );

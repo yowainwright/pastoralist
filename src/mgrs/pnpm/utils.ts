@@ -114,7 +114,8 @@ const hasOnlyPnpmToolchain = (content: string): boolean => {
   const documents = splitPnpmLockDocuments(content);
   const project = documents.filter((document) => !isPnpmPackageManagerDocument(document));
   const hasManager = project.length < documents.length;
-  const onlyToolchain = hasManager && project.every(isEmptyPnpmProjectDocument);
+  const hasProject = project.length > 0;
+  const onlyToolchain = hasManager && hasProject && project.every(isEmptyPnpmProjectDocument);
   return onlyToolchain;
 };
 

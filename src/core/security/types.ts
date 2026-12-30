@@ -12,6 +12,7 @@ export interface AutoFixOverrideChanges {
 
 export interface SecurityAlert {
   packageName: string;
+  registryName?: string;
   currentVersion: string;
   vulnerableVersions: string;
   patchedVersion?: string;

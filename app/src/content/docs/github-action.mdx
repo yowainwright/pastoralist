@@ -1,6 +1,6 @@
 ---
 title: GitHub Action
-description: Automated dependency override management for CI
+description: Check dependency override tracking and scan for vulnerabilities in CI
 ---
 
 ## Quick Start
@@ -22,8 +22,9 @@ jobs:
           check-security: false
 ```
 
-The action enables OSV security scanning by default. Set
-`check-security: false` when you only want to validate override tracking.
+The Action enables OSV security scanning by default. With
+`check-security: false`, the Action skips its security flag. Your project
+config can still enable scanning.
 
 ### Scheduled Maintenance with PR Creation
 

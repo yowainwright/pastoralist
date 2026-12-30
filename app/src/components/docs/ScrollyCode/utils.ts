@@ -43,7 +43,7 @@ const tracking: Walkthrough = [
     code: trackingResult,
     lang: "json",
     filename: "package.json",
-    note: "The appendix records who needs qs and when tracking began.",
+    note: "The appendix shows that express requires qs.",
     calloutTarget: "qs@6.11.2",
   },
 ];

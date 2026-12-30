@@ -1,7 +1,7 @@
 {
   "name": "pastoralist",
   "version": "1.17.0",
-  "description": "keep your project more secure while maintaining dependency overrides with 1 command 👩🏽‍🌾",
+  "description": "Track dependency overrides and patches. See which packages use an override and any reason recorded for it.",
   "keywords": [
     "bun",
     "cve",

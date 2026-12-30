@@ -49,9 +49,8 @@ flowchart TB
 ```
 
 Pastoralist reads the root `package.json`, maps each override or resolution into
-a `pastoralist.appendix` entry, and records when the entry was created in its
-`ledger`. Patches created by tools such as `patch-package` are detected and
-tracked on the same entry.
+a `pastoralist.appendix` entry, and records any known dependents. Pastoralist
+links patch files created by tools such as `patch-package` to the same entry.
 
 If an override or resolution is no longer needed, Pastoralist marks the appendix
 entry as unused and prints a cleanup notice. The override and its appendix entry
@@ -67,8 +66,7 @@ security fixes.
 In workspace/monorepo setups, Pastoralist:
 
 - Reads the root `package.json` or project manifest file
-- Maps overrides, resolutions, and patches to the `pastoralist.appendix`, with a
-  `ledger` entry recording when each override was added
+- Maps overrides, resolutions, and patches to the `pastoralist.appendix`
 - Reads workspace package manifests when `depPaths` or `workspaces` are configured
 - Writes the consolidated appendix to the target `package.json`, usually the root
 

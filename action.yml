@@ -1,5 +1,5 @@
 name: "Pastoralist"
-description: "Audit, secure, and clean up package manager overrides for npm, pnpm, Yarn, and Bun"
+description: "Check dependency override tracking and scan for vulnerabilities in npm, pnpm, Yarn, and Bun projects"
 author: "Jeff Wainwright"
 branding:
   icon: "shield"

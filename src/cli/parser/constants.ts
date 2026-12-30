@@ -41,7 +41,7 @@ export const OPTION_DEFINITIONS: OptionDefinition[] = [
 ];
 
 export const HELP_TEXT = `
-Pastoralist - A utility CLI to manage your dependency overrides
+Pastoralist - Track dependency overrides and patches
 
 Usage: pastoralist [command] [options]
 

@@ -379,10 +379,13 @@ files, and ledger data.
 
 ### `AppendixItem.ledger`
 
-Expanded entries have `ledger.addedDate`. Manual records can add `reason`;
-security fixes can add provider, CVE, severity, vulnerable range, patched
-version, confidence, source, and resolution fields. With `compactAppendix`,
-routine entries may contain only top-level `addedDate`.
+Expanded entries have `ledger.addedDate`. For JavaScript overrides, this date
+can refresh when the entry changes, such as when Pastoralist finds a new
+dependent. A security check that only updates the check date preserves it.
+
+Manual records can add `reason`. Security fixes can add provider, CVE, severity,
+vulnerable range, patched version, confidence, source, and resolution fields.
+With `compactAppendix`, routine entries may contain only top-level `addedDate`.
 
 ```json {11}
 {

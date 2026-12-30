@@ -1,12 +1,13 @@
 # Pastoralist GitHub Action
 
-Automated dependency override management for npm, yarn, pnpm, and bun projects.
+Check dependency override tracking and scan for vulnerabilities in CI for
+npm, pnpm, Yarn, and Bun projects.
 
 ## Features
 
 - **Security scanning** - Detect vulnerabilities in your dependency overrides
 - **Auto-cleanup** - Remove unused overrides automatically
-- **Override tracking** - Document why each override exists with full audit trail
+- **Override tracking** - See which packages use an override
 - **PR automation** - Create pull requests with override updates on a schedule
 
 ## Quick Start

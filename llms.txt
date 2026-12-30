@@ -1,8 +1,8 @@
 # Pastoralist
 
-> Pastoralist audits, secures, and cleans up package manager overrides for npm, pnpm, Yarn, and Bun.
+> Pastoralist tracks dependency overrides and patches.
 
-Pastoralist records why each override exists, which packages still need it, and when it can be removed. It also supports security scans, patch tracking, monorepos, JSON output, and GitHub Actions.
+The appendix shows which packages use an override and any reason recorded for it. For JavaScript overrides, the ledger date can change when the entry changes. For npm, pnpm, Yarn, and Bun projects, Pastoralist can also scan for vulnerabilities and remove unused overrides on request.
 
 ## Start Here
 
@@ -13,18 +13,22 @@ Pastoralist records why each override exists, which packages still need it, and 
 
 ## Common Commands
 
-```bash
-npm install pastoralist --save-dev
-npx pastoralist doctor
-npx pastoralist --summary --dry-run
-npx pastoralist --checkSecurity --securityProvider osv
-npx pastoralist --remove-unused
-npx pastoralist --setup-hook
-```
+### Preview changes
+
+- Check setup with `npx pastoralist doctor`.
+- Preview appendix updates with `npx pastoralist --summary --dry-run`.
+- Scan for vulnerabilities with `npx pastoralist --checkSecurity --securityProvider osv --dry-run`.
+- Preview unused override removal with `npx pastoralist --remove-unused --dry-run`.
+
+### Update the project
+
+- Install as a dev dependency with `npm install pastoralist --save-dev`.
+- Remove unused overrides with `npx pastoralist --remove-unused`.
+- Add a postinstall hook with `npx pastoralist --setup-hook`.
 
 ## Documentation
 
-- [Introduction to Pastoralist](https://jeffry.in/pastoralist/docs/introduction): Pastoralist keeps dependency overrides explainable, current, and removable
+- [Introduction to Pastoralist](https://jeffry.in/pastoralist/docs/introduction): Track dependency overrides and patches with Pastoralist
 - [Setup](https://jeffry.in/pastoralist/docs/setup): Install Pastoralist and keep your override appendix current
 - [Security Vulnerability Detection](https://jeffry.in/pastoralist/docs/security): Detect vulnerabilities and select lowest-risk dependency portfolios
 - [Workspaces & Monorepos](https://jeffry.in/pastoralist/docs/workspaces): Track root overrides and the workspace packages that need them
@@ -34,4 +38,4 @@ npx pastoralist --setup-hook
 - [Architecture](https://jeffry.in/pastoralist/docs/architecture): How Pastoralist reads overrides, writes the appendix, tracks patches, and handles cleanup
 - [Troubleshooting & FAQ](https://jeffry.in/pastoralist/docs/troubleshooting): Common issues and frequently asked questions
 - [Configuration](https://jeffry.in/pastoralist/docs/configuration): Learn how to configure Pastoralist using config files or package.json
-- [GitHub Action](https://jeffry.in/pastoralist/docs/github-action): Automated dependency override management for CI
+- [GitHub Action](https://jeffry.in/pastoralist/docs/github-action): Check dependency override tracking and scan for vulnerabilities in CI

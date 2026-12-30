@@ -212,23 +212,27 @@ export const collectDocs = (
     .map((slug) => readDoc(slug, paths.docsDir, fs))
     .filter((doc): doc is DocEntry => Boolean(doc));
 
-const commonCommands = `\`\`\`bash
-npm install pastoralist --save-dev
-npx pastoralist doctor
-npx pastoralist --summary --dry-run
-npx pastoralist --checkSecurity --securityProvider osv
-npx pastoralist --remove-unused
-npx pastoralist --setup-hook
-\`\`\``;
+const commonCommands = `### Preview changes
+
+- Check setup with \`npx pastoralist doctor\`.
+- Preview appendix updates with \`npx pastoralist --summary --dry-run\`.
+- Scan for vulnerabilities with \`npx pastoralist --checkSecurity --securityProvider osv --dry-run\`.
+- Preview unused override removal with \`npx pastoralist --remove-unused --dry-run\`.
+
+### Update the project
+
+- Install as a dev dependency with \`npm install pastoralist --save-dev\`.
+- Remove unused overrides with \`npx pastoralist --remove-unused\`.
+- Add a postinstall hook with \`npx pastoralist --setup-hook\`.`;
 
 export const buildLlmsTxt = (
   docs: readonly DocEntry[],
   docsBaseUrl = DEFAULT_DOCS_BASE_URL,
 ): string => `# Pastoralist
 
-> Pastoralist audits, secures, and cleans up package manager overrides for npm, pnpm, Yarn, and Bun.
+> Pastoralist tracks dependency overrides and patches.
 
-Pastoralist records why each override exists, which packages still need it, and when it can be removed. It also supports security scans, patch tracking, monorepos, JSON output, and GitHub Actions.
+The appendix shows which packages use an override and any reason recorded for it. For JavaScript overrides, the ledger date can change when the entry changes. For npm, pnpm, Yarn, and Bun projects, Pastoralist can also scan for vulnerabilities and remove unused overrides on request.
 
 ## Start Here
 
@@ -260,13 +264,7 @@ export const buildLlmsFullTxt = (docs: readonly DocEntry[]): string => `# Pastor
 
 ## Quick Commands
 
-\`\`\`bash
-npm install pastoralist --save-dev
-npx pastoralist doctor
-npx pastoralist --summary --dry-run
-npx pastoralist --checkSecurity --securityProvider osv
-npx pastoralist --remove-unused
-\`\`\`
+${commonCommands}
 
 ${docs
   .map((doc) => {

@@ -11,8 +11,9 @@ description: >
 
 ## Understand it in 30 seconds
 
-Pastoralist manages the reasons for dependency overrides. The package manager
-still installs the dependencies.
+Pastoralist tracks dependency overrides and patches. Its appendix shows
+which packages use an override and any reason recorded for it. Your package
+manager applies overrides during installation.
 
 - **Overrides** choose versions: npm/Bun `overrides`, Yarn `resolutions`, or pnpm
   overrides in `pnpm-workspace.yaml` (legacy `package.json#pnpm.overrides` is supported).

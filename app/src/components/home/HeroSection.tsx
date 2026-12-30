@@ -115,8 +115,8 @@ const styles = {
 const CONTENT = {
   logoAlt: "Pastoralist Logo",
   headingStart: "Pastoralist",
-  headingMid: "tracks, documents, and cleans up dependency overrides",
-  headingHighlight: "automatically",
+  headingMid: "tracks dependency overrides and flags",
+  headingHighlight: "unused ones.",
   emoji: "👍",
   command: "npm install -g pastoralist",
   docsSlug: "introduction",
@@ -302,7 +302,7 @@ function HeroHeading({ state }: HeroViewProps) {
 function HeroTitle({ state }: HeroViewProps) {
   return (
     <h1 className={styles.h1}>
-      <span className="font-bold gradient-text">{CONTENT.headingStart}</span> {CONTENT.headingMid}
+      <span className="font-bold gradient-text">{CONTENT.headingStart}</span> {CONTENT.headingMid}{" "}
       <HeroCelebration state={state} />
     </h1>
   );
@@ -329,7 +329,7 @@ function HeroCelebration({ state: heroState }: HeroViewProps) {
   const state = getCelebrationState(heroState);
   const targetRef = useHeroConfetti(state.wasAlreadySeen, state.rainbowVisible);
   return (
-    <span className="ml-2 inline-flex items-baseline gap-1 whitespace-nowrap align-baseline">
+    <span className="inline-flex items-baseline gap-1 whitespace-nowrap align-baseline">
       <HeroHighlight state={state} targetRef={targetRef} />
       <HeroEmoji state={state} />
     </span>

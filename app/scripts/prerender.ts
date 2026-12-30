@@ -68,8 +68,9 @@ const FORBIDDEN_HOME_CONTENT = [
 const HOME_ROUTE: StaticRoute = {
   pathname: "/pastoralist/",
   outputPath: "index.html",
-  title: "Pastoralist - Dependency Management Tool",
-  description: "Manage package.json overrides, resolutions, and patches with Pastoralist",
+  title: "Pastoralist - Dependency Override Tracking",
+  description:
+    "Track dependency overrides and patches. See which packages use an override and any reason recorded for it.",
   requiredContent: REQUIRED_HOME_CONTENT,
   forbiddenContent: FORBIDDEN_HOME_CONTENT,
 };

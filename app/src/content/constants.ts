@@ -35,7 +35,7 @@ export const DOCS = [
   {
     slug: "introduction",
     title: "Introduction to Pastoralist",
-    description: "Pastoralist keeps dependency overrides explainable, current, and removable",
+    description: "Track dependency overrides and patches with Pastoralist",
     tags: INTRODUCTION_TAGS,
   },
   {
@@ -97,7 +97,7 @@ export const DOCS = [
   {
     slug: "github-action",
     title: "GitHub Action",
-    description: "Automated dependency override management for CI",
+    description: "Check dependency override tracking and scan for vulnerabilities in CI",
     tags: GITHUB_ACTION_TAGS,
   },
 ] satisfies readonly DocMeta[];

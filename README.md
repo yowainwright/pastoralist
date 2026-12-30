@@ -15,17 +15,16 @@
 [socket-badge]: https://badge.socket.dev/npm/package/pastoralist/latest
 [socket-package]: https://socket.dev/npm/package/pastoralist
 
-Pastoralist gives you more control by giving you more control and security over your dependencies.
-It does this by managing your project's [overrides](https://docs.npmjs.com/cli/v11/configuring-npm/package-json/#overrides) with context.
+Pastoralist gives you more control over your project's dependencies by giving you an [override](https://docs.npmjs.com/cli/v11/configuring-npm/package-json/#overrides) appendix. This appendix is distilled down to a simple object providing you with current and historical context into any dependencies which must be tracked outside of your project's normal install, update, or maintenance flow.
 
-Pastoralist stores override context: when they were added, why they are there, and what still depends on them.
-It gives you easily accessible information about dependencies updates and helps you [manage security fixes](https://jeffry.in/pastoralist/docs/security/) and override [updates automatically](https://jeffry.in/pastoralist/docs/setup/).
+With pastoralist you have easy, even automatic, access to [security](https://jeffry.in/pastoralist/docs/security/) updates, and instant information about patches, or anomaly dependencies; dependencies which could seem randomly pinned, are patched, or do not receive updates.
 
 ---
 
-## Override Tracking
+## Pastoralist provides you with easy to read tracking for dependency anomalies
 
-This project depends on `express`, which depends on `qs`. Running `npx pastoralist` adds the lines marked with `+`:
+For exammple, if a project depends on `express`, which depends on `qs`.
+Running `npx pastoralist` adds the following pastoralist object:
 
 ```diff
  {
@@ -51,6 +50,10 @@ This project depends on `express`, which depends on `qs`. Running `npx pastorali
  }
 ```
 
+This provides you with context into the overrides and way it's there. If Pastoralist detects that the `qs` override is no longer needed the override can be automatically removed.
+
+In this way, you can view Pastoralist as your tracking assistant for minor vendor security issues or dependency anomaly so that you, your agent and your team can feel confident about addressing dependency issues and knowing what's going on with them currently and historically with minimal to no effort.
+
 Learn more [about it](https://jeffry.in/pastoralist/docs/).
 
 ---
@@ -58,14 +61,18 @@ Learn more [about it](https://jeffry.in/pastoralist/docs/).
 ## Quick Start
 
 From your project root:
-P
 
 ```sh
 npm install pastoralist --global
+# or via brew for a non js runtime
+brew install yowainwright/tap/pastoralist
+# then
 pastoralist
+# for more info run
+pastoralist --help
 ```
 
-Pastoralist records what uses your existing overrides.
+From here, pastoralist records what uses your existing overrides.
 
 See the [setup guide](https://jeffry.in/pastoralist/docs/setup/) for previews, install hooks, and workspaces.
 
@@ -97,7 +104,9 @@ update({ config, path, dryRun: true });
 
 See the [Node.js API reference](https://jeffry.in/pastoralist/docs/api-reference/#nodejs-api) for options and exports.
 
-## Other Supported Package Managers
+## Supported Package Managers
+
+Pastoralist currently supports overrides for the following package managers.
 
 | Package manager            | Where Pastoralist reads overrides                                                                      |
 | -------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -111,28 +120,6 @@ See the [Node.js API reference](https://jeffry.in/pastoralist/docs/api-reference
 | Pixi                       | PyPI dependency overrides in `pixi.toml` or `pyproject.toml`, scoped by environment/platform           |
 | Hatch                      | Environment sources and source inheritance; option overrides remain configuration                      |
 | Maven                      | Managed dependencies and imported BOMs in a selected `pom.xml`, its local parents and declared modules |
-
-Preview Python tracking:
-
-```sh
-pastoralist --path pyproject.toml --dry-run
-pastoralist --path requirements.txt --dry-run
-pastoralist --path .condarc --dry-run
-```
-
-Python records distinguish overrides, constraints, pins, and sources. Only overrides
-count toward `overrideCount`. Native inputs stay unchanged; the appendix is JSON
-`.pastoralistrc` unless `appendixSource` selects another JSON file. uv/PDM workspaces
-share root declarations and retain member attribution. Poetry and Pipenv are
-recognized without treating dependencies or lock versions as overrides. Python
-security checks, fixes, best-case selection, and removal remain unsupported.
-The standalone binary includes Python tracking without requiring an installed
-Node.js, Python, or native package manager.
-
-Preview a Maven project and its declared modules with `pastoralist --path pom.xml --dry-run`.
-To track just one child and its local parents, run
-`pastoralist --root . --path child/pom.xml --dry-run` from their common root.
-Maven tracking runs offline and requires an explicit path.
 
 See the [package-manager reference](https://jeffry.in/pastoralist/docs/api-reference/#other-package-managers) for details.
 

@@ -1,6 +1,6 @@
 ---
 title: Introduction to Pastoralist
-description: "Pastoralist keeps dependency overrides explainable, current, and removable"
+description: "Track dependency overrides and patches with Pastoralist"
 ---
 
 <div className="flex flex-wrap gap-2 mb-8">
@@ -18,8 +18,8 @@ description: "Pastoralist keeps dependency overrides explainable, current, and r
   </a>
 </div>
 
-Pastoralist tracks your dependency overrides: why they're there, which packages
-need them, and when you can remove them.
+Pastoralist tracks dependency overrides and patches. Its appendix shows which
+packages use an override and any reason recorded for it.
 
 Packages you install bring dependencies of their own. Overrides let you choose
 a different version or replacement package—for example, to address a security
@@ -27,6 +27,8 @@ issue.
 
 It works with npm and Bun `overrides`, pnpm `pnpm.overrides` or
 `pnpm-workspace.yaml` (pnpm 11+), and Yarn `resolutions`.
+Pastoralist also tracks declarations in selected Python tools and Maven. See
+[supported package managers](/pastoralist/docs/api-reference/#other-package-managers) for details.
 
 ## Override Tracking
 
@@ -52,8 +54,9 @@ you want to record a decision that the dependency tree cannot explain.
 
 ## Requirements
 
-Use Node.js 20.19 or newer. Security scanning is optional; OSV is the default
-provider when scanning is enabled and requires no token.
+The npm package requires Node.js 20.19 or newer. The Homebrew binary includes
+its own runtime. When you enable security scanning, OSV is the default
+provider and requires no token.
 
 ## Start Here
 
@@ -62,6 +65,13 @@ From your project root:
 ```bash
 npm install pastoralist --global
 pastoralist
+```
+
+To install Pastoralist as a dev dependency instead:
+
+```bash
+npm install pastoralist --save-dev
+npx pastoralist
 ```
 
 Pastoralist records what uses your existing overrides.

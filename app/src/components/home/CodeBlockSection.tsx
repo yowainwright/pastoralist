@@ -30,8 +30,7 @@ const CONTENT = {
   headingEnd: "Override Tracking",
   context:
     "Packages you install bring dependencies of their own. Overrides let you choose a different version or replacement package—for example, to address a security issue.",
-  description:
-    "Pastoralist creates an appendix that documents why each override exists. Track which packages depend on each override, detect security fixes, and clean up stale overrides when they're no longer needed.",
+  description: "The appendix shows which packages use an override and any reason recorded for it.",
   learnMoreSlug: "introduction",
   githubHref: "https://github.com/yowainwright/pastoralist",
 } as const;

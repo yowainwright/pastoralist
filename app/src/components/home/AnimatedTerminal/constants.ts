@@ -136,21 +136,21 @@ const CLI_OVERRIDE_DEMO_LINES = [
     [false, false],
   ),
   terminalLine(
-    "Cleanup",
+    "Unused overrides",
     { className: "text-base-content/70", depth: 0, isLast: true, delay: 30 },
     [],
   ),
   terminalLine(
-    `${ICON_SUCCESS} Removed 1 stale override`,
-    { className: "text-success", depth: 1, isLast: true, delay: 20 },
+    `${ICON_WARNING} 1 unused override detected`,
+    { className: "text-warning", depth: 1, isLast: true, delay: 20 },
     [false],
   ),
-  terminalLine(
-    '<span class="text-error">\u25A0</span> 0 crit \u00B7 <span class="text-warning">\u25B2</span> 0 high \u00B7 <span class="text-cyan-400">\u25C6</span> 0 med \u00B7 <span class="text-success">\u25CF</span> 0 low \u00B7 <span class="text-cyan-400">\u25B8</span> 1 tracked \u00B7 \u25CB 1 removed \u00B7 10 scanned',
-    { className: "text-base-content/50", delay: 40 },
-  ),
-  terminalLine(`${ICON_CHECK} The herd is safe! ${SHEEP}`, {
-    className: "text-gold",
+  terminalLine('<span class="text-cyan-400">\u25B8</span> 1 tracked \u00B7 \u25CB 0 removed', {
+    className: "text-base-content/50",
+    delay: 40,
+  }),
+  terminalLine("Run with --remove-unused to clean up.", {
+    className: "text-base-content/70",
     delay: 30,
   }),
 ];

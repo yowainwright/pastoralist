@@ -321,7 +321,8 @@ constraints stay expanded.
 
 ### Ledger Fields
 
-- **`addedDate`**: Date recorded when the entry was first written
+- **`addedDate`**: The date recorded on the entry. For JavaScript overrides, it
+  can refresh when the entry changes.
 - **`reason`**: Why the override was needed. Accepts a non-empty string, a `ProjectReason`, or a `BestCaseReason`
 - **`source`**: How the entry was created — `"manual"` or `"security"`
 - **`securityChecked`**: Whether a security check was performed

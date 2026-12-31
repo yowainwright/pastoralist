@@ -158,11 +158,13 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
+          INTEGRITY="$(npm view "pastoralist@$VERSION" dist.integrity)"
+          PACK="$(npm pack --ignore-scripts --json "pastoralist@$VERSION")"
+          TARBALL="$(jq -er '.[0].filename' <<< "$PACK")"
           docker build --target python-smoke -f tests/e2e/Dockerfile.python -t pastoralist-uv-smoke .
-          docker run --rm -e VERSION pastoralist-uv-smoke bash -euc '
-            npm install --global --ignore-scripts "pastoralist@$VERSION"
-            PASTORALIST_CLI=pastoralist bash /app/test.sh
-          '
+          docker run --rm \
+            --mount "type=bind,source=$PWD/$TARBALL,target=/app/candidate.tgz,readonly" \
+            pastoralist-uv-smoke sh /app/smoke-npm-uv.sh /app/candidate.tgz "$VERSION" "$INTEGRITY"
 
       - name: Test with Different Package Managers
         env:

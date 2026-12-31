@@ -3,7 +3,7 @@ FROM node:26-alpine@sha256:aadf416b2cdce311a8811ba3f0608a61b77dbf997500e2eafe781
 
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 RUN apk add --no-cache bash jq diffutils
-RUN npm install --global pnpm@12.4.2 yarn@1.22.22
+RUN npm install --global pnpm@12.31.0 yarn@1.22.22
 
 WORKDIR /app
 COPY dist/ ./pastoralist/

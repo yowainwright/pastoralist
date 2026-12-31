@@ -7,7 +7,7 @@
   </parent>
   <artifactId>consumer</artifactId>
   <properties>
-    <lang.version>3.17.0</lang.version>
+    <lang.version>3.19.0</lang.version>
   </properties>
   <dependencies>
     <dependency>

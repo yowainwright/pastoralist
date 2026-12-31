@@ -1,1 +1,4 @@
 version: 2
+projectIgnorePaths:
+  - "/tests/e2e/fixtures/"
+  - "/tests/sandboxes/"

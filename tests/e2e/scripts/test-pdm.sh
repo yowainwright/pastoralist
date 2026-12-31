@@ -22,8 +22,8 @@ check_dry_run() {
 
 check_tracking() {
   run_cli --root "$project_dir" --outputFormat json >"$project_dir/result.json"
-  jq -e '.success and .appliedOverrides.urllib3 == "2.2.3"' "$project_dir/result.json" >/dev/null
-  jq -e '.appendix["urllib3@2.2.3"].dependents["pdm-fixture"] == "urllib3 (required by requests)"' "$project_dir/.pastoralistrc" >/dev/null
+  jq -e '.success and .appliedOverrides.urllib3 == "2.8.0"' "$project_dir/result.json" >/dev/null
+  jq -e '.appendix["urllib3@2.8.0"].dependents["pdm-fixture"] == "urllib3 (required by requests)"' "$project_dir/.pastoralistrc" >/dev/null
   cp "$project_dir/.pastoralistrc" "$project_dir/first-run.json"
   run_cli --root "$project_dir" --outputFormat json >"$project_dir/second-run.json"
   jq -e '.success and .updated == false' "$project_dir/second-run.json" >/dev/null
@@ -33,7 +33,7 @@ check_tracking() {
 check_native_resolution() {
   pdm lock --project "$project_dir" --check
   pdm export --project "$project_dir" --no-hashes >"$project_dir/requirements.txt"
-  grep -Fx 'urllib3==2.2.3' "$project_dir/requirements.txt"
+  grep -Fx 'urllib3==2.8.0' "$project_dir/requirements.txt"
   cmp "$fixture_dir/pyproject.toml" "$project_dir/pyproject.toml"
   cmp "$fixture_dir/pdm.lock" "$project_dir/pdm.lock"
   test ! -e "$project_dir/package.json"
@@ -46,7 +46,7 @@ check_default_resolution() {
   pdm lock --project "$baseline_dir"
   pdm export --project "$baseline_dir" --no-hashes >"$baseline_dir/requirements.txt"
   grep -E '^urllib3==' "$baseline_dir/requirements.txt"
-  if grep -Fxq 'urllib3==2.2.3' "$baseline_dir/requirements.txt"; then
+  if grep -Fxq 'urllib3==2.8.0' "$baseline_dir/requirements.txt"; then
     echo "PDM override did not change the native resolution" >&2
     return 1
   fi

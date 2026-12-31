@@ -4,7 +4,7 @@ source tests/e2e/scripts/python-tracking.sh
 
 main() {
   mkdir -p /app/project
-  cp /app/fixtures/* /app/project/
+  cp /app/fixtures/{requirements.txt,constraints.txt} /app/project/
   track_native /app/project requirements.txt 2
   cmp /app/fixtures/requirements.txt /app/project/requirements.txt
   cmp /app/fixtures/constraints.txt /app/project/constraints.txt

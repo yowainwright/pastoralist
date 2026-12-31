@@ -5,7 +5,7 @@ requires-python = ">=3.11"
 dependencies = []
 
 [tool.uv]
-override-dependencies = ["urllib3==2.2.3"]
+override-dependencies = ["urllib3==2.8.0"]
 
 [tool.uv.workspace]
 members = ["packages/*"]

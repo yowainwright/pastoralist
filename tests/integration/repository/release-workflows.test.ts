@@ -117,8 +117,8 @@ const cases = [
       const [buildJobs, publishing] = workflow.split("  publish:");
       const [publishJob] = publishing.split("  homebrew:");
       assertContainsText(buildJobs, "github.event_name == 'push'");
-      assertContainsText(buildJobs, "npm install --global --ignore-scripts /app/candidate.tgz");
-      assertContainsText(buildJobs, "PASTORALIST_CLI=pastoralist bash /app/test.sh");
+      assertContainsText(buildJobs, "INTEGRITY: ${{ steps.pack.outputs.integrity }}");
+      assertContainsText(buildJobs, "sh /app/smoke-npm-uv.sh /app/candidate.tgz");
       assertExcludesText(buildJobs, "id-token: write");
       assertContainsText(publishJob, "needs: pack-release");
       assertContainsText(publishJob, "environment: npm-publish");
@@ -134,8 +134,26 @@ const cases = [
       const [, smokeTest] = workflow.split("- name: Smoke test the published npm CLI with uv");
       assertContainsText(workflow, "github.event.workflow_run.event == 'push'");
       assertContainsText(smokeTest, "if: steps.version.outputs.uv_supported == 'true'");
-      assertContainsText(workflow, 'npm install --global --ignore-scripts "pastoralist@$VERSION"');
-      assertContainsText(workflow, "PASTORALIST_CLI=pastoralist bash /app/test.sh");
+      assertContainsText(smokeTest, 'npm view "pastoralist@$VERSION" dist.integrity');
+      assertContainsText(smokeTest, "sh /app/smoke-npm-uv.sh /app/candidate.tgz");
+    },
+  },
+  {
+    name: "verifies the SLSA bundle before attaching it to GitHub releases",
+    run: () => {
+      const workflow = readWorkflow("publish.yml");
+      const verification = 'gh attestation verify "$TARBALL" --bundle "$PROVENANCE_BUNDLE"';
+      const releaseAssets = '"$TARBALL" "$SIGSTORE_BUNDLE" "$PROVENANCE_BUNDLE"';
+      const steps = [verification, 'npm publish "$TARBALL"'];
+      const [verifyIndex, publishIndex] = steps.map((step) => workflow.indexOf(step));
+      assert.ok(verifyIndex > -1);
+      assert.ok(verifyIndex < publishIndex);
+      assertContainsText(workflow, 'PROVENANCE_BUNDLE="$TARBALL.intoto.jsonl"');
+      assertContainsText(workflow, `gh release create "$VERSION" ${releaseAssets}`);
+      assertContainsText(
+        workflow,
+        `sh scripts/release/upload-assets.sh "$VERSION" ${releaseAssets}`,
+      );
     },
   },
   {

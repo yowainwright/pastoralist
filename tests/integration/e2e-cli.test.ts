@@ -76,7 +76,7 @@ source = { registry = "https://pypi.org/simple" }
 dependencies = [{ name = "requests", extra = ["socks"] }]
 [[package]]
 name = "requests"
-version = "2.32.3"
+version = "2.34.2"
 source = { registry = "https://pypi.org/simple" }
 [package.optional-dependencies]
 socks = [{ name = "pysocks" }]
@@ -108,7 +108,7 @@ const pdmLockFailures = [
     reason: "invalid-or-unsupported-lockfile",
   },
 ];
-const pdmOverrideValues = ["", "2.2.3", ">=2,<3", "https://example.com/urllib3.whl"];
+const pdmOverrideValues = ["", "2.8.0", ">=2,<3", "https://example.com/urllib3.whl"];
 const pdmVersionedPackages = `[[package]]
 name = "legacy"
 version = "1"
@@ -128,15 +128,15 @@ groups = ["test"]
 dependencies = ["urllib3"]
 [[package]]
 name = "urllib3"
-version = "2.2.3"
+version = "2.8.0"
 `;
 const pdmConditionalPackages = `[[package]]
 name = "requests"
-version = "2.32.3"
+version = "2.34.2"
 dependencies = ["urllib3; sys_platform == 'win32'"]
 [[package]]
 name = "urllib3"
-version = "2.2.3"
+version = "2.8.0"
 `;
 const pdmRootRanges = [
   { range: ">=3", parent: "urllib3 (dependency usage unknown)" },
@@ -891,7 +891,7 @@ const uvMemberSourceSettings = [
   ],
   [
     "two",
-    '\n[tool.uv]\nconstraint-dependencies=["ignored<10"]\n[tool.uv.sources]\nrequests={git="https://example.org/requests.git",tag="v2.32.3"}\n',
+    '\n[tool.uv]\nconstraint-dependencies=["ignored<10"]\n[tool.uv.sources]\nrequests={git="https://example.org/requests.git",tag="v2.34.2"}\n',
   ],
   ["excluded", "\n[tool.uv.sources]\nrequests=false\n"],
 ];
@@ -924,16 +924,16 @@ const createUvMemberSourceFixture = () => {
 
 const createUvLegacyGroupFixture = () => {
   const fixture = createUvFixture();
-  const dependency = 'dependencies = ["requests==2.32.3"]';
+  const dependency = 'dependencies = ["requests==2.34.2"]';
   const requirements = fixture.manifest.replace(dependency, "dependencies = []");
-  const uvSettings = '[tool.uv]\ndev-dependencies = ["requests==2.32.3"]';
+  const uvSettings = '[tool.uv]\ndev-dependencies = ["requests==2.34.2"]';
   const manifest = requirements.replace("[tool.uv]", uvSettings);
   const rootDependencies = 'dependencies = [\n    { name = "requests" },\n]';
   const devDependencies = '[package.dependency-groups]\ndev = [{ name = "requests" }]';
   const grouped = fixture.lock.replace(rootDependencies, devDependencies);
-  const rootMetadata = 'requires-dist = [{ name = "requests", specifier = "==2.32.3" }]';
+  const rootMetadata = 'requires-dist = [{ name = "requests", specifier = "==2.34.2" }]';
   const devMetadata =
-    '[package.metadata.dependency-groups]\ndev = [{ name = "requests", specifier = "==2.32.3" }]';
+    '[package.metadata.dependency-groups]\ndev = [{ name = "requests", specifier = "==2.34.2" }]';
   const lock = grouped.replace(rootMetadata, devMetadata);
   const updated = writeUvFixture(fixture, manifest, lock);
   return updated;
@@ -984,7 +984,7 @@ const createUvWorkspaceFixture = () => {
     mkdirSync(member, { recursive: true });
     writeFileSync(
       join(member, "pyproject.toml"),
-      `[project]\nname = "${name}"\nversion = "1.0"\ndependencies = ["requests==2.32.3"]\n`,
+      `[project]\nname = "${name}"\nversion = "1.0"\ndependencies = ["requests==2.34.2"]\n`,
     );
   });
   return fixture;
@@ -1036,7 +1036,7 @@ const createSharedUvProject = (
   writeFileSync(fixture.path, overrides + workspace);
   const memberPath = join(fixture.root, "packages", member, "pyproject.toml");
   mkdirSync(dirname(memberPath), { recursive: true });
-  const manifest = `[project]\nname = "${member}"\nversion = "1"\ndependencies = ["requests==2.32.3"]\n[tool.uv.sources]\nrequests = {path="./vendor/requests"}\n`;
+  const manifest = `[project]\nname = "${member}"\nversion = "1"\ndependencies = ["requests==2.34.2"]\n[tool.uv.sources]\nrequests = {path="./vendor/requests"}\n`;
   writeFileSync(memberPath, manifest);
   writeFileSync(fixture.configPath, JSON.stringify({ appendixSource }));
   const ledgerPath = resolve(fixture.root, appendixSource);
@@ -2080,7 +2080,7 @@ test("uv: a JavaScript override path cannot replace a Python ledger entry", asyn
 test("uv: optional dependencies follow only the consumers requesting extras", async (t) => {
   const fixture = createUvFixture();
   const manifest = fixture.manifest
-    .replace('"requests==2.32.3"', '"requests==2.32.3", "plain==1", "socks==1"')
+    .replace('"requests==2.34.2"', '"requests==2.34.2", "plain==1", "socks==1"')
     .replace("urllib3==2.8.0", "pysocks==1.7.1");
   writeFileSync(fixture.path, manifest);
   writeFileSync(fixture.lockPath, UV_EXTRAS_LOCK);
@@ -2237,7 +2237,7 @@ const preparePdmSnapshotFixture = () => {
   const settings = '\n[tool.pdm.lock]\nformat = "pylock"\n';
   writeFileSync(fixture.path, fixture.manifest + settings);
   const snapshot =
-    'lock-version="1.0"\n[[packages]]\nname="requests"\nversion="2.32.3"\n[[packages]]\nname="urllib3"\nversion="2.8.0"\n';
+    'lock-version="1.0"\n[[packages]]\nname="requests"\nversion="2.34.2"\n[[packages]]\nname="urllib3"\nversion="2.8.0"\n';
   const path = join(fixture.root, "pylock.toml");
   writeFileSync(path, snapshot);
   const input = { fixture, path, snapshot };
@@ -2254,7 +2254,7 @@ const createPdmWorkspaceFixture = () => {
   mkdirSync(member, { recursive: true });
   writeFileSync(
     join(member, "pyproject.toml"),
-    '[project]\nname="member"\nversion="1.0"\ndependencies=["requests==2.32.3"]\n',
+    '[project]\nname="member"\nversion="1.0"\ndependencies=["requests==2.34.2"]\n',
   );
   const workspace = Object.assign({}, fixture, { member });
   return workspace;
@@ -2277,7 +2277,7 @@ const createPdmFixture = () => {
 
 const readPdmEntry = (fixture: ReturnType<typeof createPdmFixture>) => {
   const config = JSON.parse(readFileSync(fixture.configPath, "utf8"));
-  const entry = config.appendix["urllib3@2.2.3"];
+  const entry = config.appendix["urllib3@2.8.0"];
   return entry;
 };
 
@@ -2295,7 +2295,7 @@ const pdmSelection = (fixture: ReturnType<typeof createPdmFixture>, selection: s
     const options = pdmSelection(fixture, selection);
     const result = await runNativeFixture(t, fixture.root, options);
     assert.strictEqual(result.success, true, result.errors.join("\n"));
-    assert.deepStrictEqual(result.appliedOverrides, { urllib3: "2.2.3" });
+    assert.deepStrictEqual(result.appliedOverrides, { urllib3: "2.8.0" });
     assert.strictEqual(result.overrideCount, 1);
     assert.strictEqual(result.unusedOverrideCount, 0);
     const entry = readPdmEntry(fixture);
@@ -2354,7 +2354,7 @@ test("pdm: repeated writes preserve manual reasons and keep constraints", async 
   const fixture = createPdmFixture();
   const ledger = { reason: "Pinned for compatibility", keep: true, addedDate: "2026-11-16" };
   const entry = { ecosystem: "PyPI", ledger };
-  const appendix = { "urllib3@2.2.3": entry };
+  const appendix = { "urllib3@2.8.0": entry };
   writeFileSync(fixture.configPath, JSON.stringify({ appendix }));
   const first = await runNativeFixture(t, fixture.root);
   assert.strictEqual(first.success, true, first.errors.join("\n"));
@@ -2374,7 +2374,7 @@ pdmLockFailures.forEach(({ name, content, reason }) => {
     else writeFileSync(fixture.lockPath, content);
     const ledger = { reason: "Retain without proof", keep: true, addedDate: "2026-11-16" };
     const entry = { ecosystem: "PyPI", ledger };
-    const appendix = { "urllib3@2.2.3": entry };
+    const appendix = { "urllib3@2.8.0": entry };
     writeFileSync(fixture.configPath, JSON.stringify({ appendix }));
     const result = await runNativeFixture(t, fixture.root);
     assert.strictEqual(result.success, true, result.errors.join("\n"));
@@ -2400,7 +2400,7 @@ pdmOverrideValues.forEach((value) => {
   test(`pdm: preserves native override value ${value}`, async (t) => {
     const fixture = createPdmFixture();
     const manifest = fixture.manifest.replace(
-      'urllib3 = "2.2.3"',
+      'urllib3 = "2.8.0"',
       `Urllib3 = ${JSON.stringify(value)}`,
     );
     writeFileSync(fixture.path, manifest);
@@ -2460,7 +2460,7 @@ const writePdmPackages = (fixture: ReturnType<typeof createPdmFixture>, packages
 
 test("pdm: versioned graph identities do not attribute another version's dependencies", async (t) => {
   const fixture = createPdmFixture();
-  const manifest = fixture.manifest.replace('"requests==2.32.3"', '"legacy==1", "modern==1"');
+  const manifest = fixture.manifest.replace('"requests==2.34.2"', '"legacy==1", "modern==1"');
   writeFileSync(fixture.path, manifest);
   writePdmPackages(fixture, pdmVersionedPackages);
   const result = await runNativeFixture(t, fixture.root);
@@ -2475,7 +2475,7 @@ test("pdm: unresolved references remain incomplete without inventing dependents"
   const fixture = createPdmFixture();
   writePdmPackages(
     fixture,
-    '[[package]]\nname = "requests"\nversion = "2.32.3"\ndependencies = ["missing"]\n',
+    '[[package]]\nname = "requests"\nversion = "2.34.2"\ndependencies = ["missing"]\n',
   );
   const result = await runNativeFixture(t, fixture.root);
   assert.strictEqual(result.success, true, result.errors.join("\n"));
@@ -2489,11 +2489,11 @@ test("pdm: unresolved references remain incomplete without inventing dependents"
 test("pdm: optional and development requirements retain transitive paths", async (t) => {
   const fixture = createPdmFixture();
   const manifest = fixture.manifest.replace(
-    'dependencies = ["requests==2.32.3"]',
+    'dependencies = ["requests==2.34.2"]',
     "dependencies = []",
   );
   const groups =
-    '\n[project.optional-dependencies]\nhttp = ["requests==2.32.3"]\n[dependency-groups]\ntest = ["requests==2.32.3"]\n';
+    '\n[project.optional-dependencies]\nhttp = ["requests==2.34.2"]\n[dependency-groups]\ntest = ["requests==2.34.2"]\n';
   writeFileSync(fixture.path, manifest.concat(groups));
   const result = await runNativeFixture(t, fixture.root);
   assert.strictEqual(result.success, true, result.errors.join("\n"));
@@ -2507,11 +2507,11 @@ test("pdm: a TOML date cannot erase existing override reasons", async (t) => {
   const fixture = createPdmFixture();
   const ledger = { reason: "Keep manually", addedDate: "2026-11-16" };
   const entry = { ecosystem: "PyPI", ledger };
-  const appendix = { "urllib3@2.2.3": entry };
+  const appendix = { "urllib3@2.8.0": entry };
   const saved = JSON.stringify({ appendix });
   writeFileSync(fixture.configPath, saved);
   const manifest = fixture.manifest.replace(
-    '[tool.pdm.resolution.overrides]\nurllib3 = "2.2.3"',
+    '[tool.pdm.resolution.overrides]\nurllib3 = "2.8.0"',
     "[tool.pdm.resolution]\noverrides = 2026-12-07",
   );
   writeFileSync(fixture.path, manifest);
@@ -2523,7 +2523,7 @@ test("pdm: a TOML date cannot erase existing override reasons", async (t) => {
 test("pdm: incompatible conditional edges cannot invent a parent", async (t) => {
   const fixture = createPdmFixture();
   const manifest = fixture.manifest.replace(
-    '"requests==2.32.3"',
+    '"requests==2.34.2"',
     "\"requests; sys_platform == 'linux'\"",
   );
   writeFileSync(fixture.path, manifest);
@@ -2539,7 +2539,7 @@ pdmRootRanges.forEach(({ range, parent }) => {
   test(`pdm: root constraint ${range} must match the locked version`, async (t) => {
     const fixture = createPdmFixture();
     const requirement = `requests${range}`;
-    const manifest = fixture.manifest.replace("requests==2.32.3", requirement);
+    const manifest = fixture.manifest.replace("requests==2.34.2", requirement);
     writeFileSync(fixture.path, manifest);
     const result = await runNativeFixture(t, fixture.root);
     assert.strictEqual(result.success, true, result.errors.join("\n"));
@@ -2549,7 +2549,7 @@ pdmRootRanges.forEach(({ range, parent }) => {
 
 test("pdm: an override supersedes a parent's original exact pin", async (t) => {
   const fixture = createPdmFixture();
-  const lock = fixture.lock.replace("urllib3<3,>=1.21.1", "urllib3==1.26.18");
+  const lock = fixture.lock.replace("urllib3<3,>=1.26", "urllib3==1.26.18");
   writeFileSync(fixture.lockPath, lock);
   const result = await runNativeFixture(t, fixture.root);
   assert.strictEqual(result.success, true, result.errors.join("\n"));
@@ -2591,7 +2591,7 @@ test("pdm: a missing selected pylock falls back to pdm.lock", async (t) => {
 test("pdm: a matching wheel source retains its dependency path", async (t) => {
   const fixture = createPdmFixture();
   const manifest = fixture.manifest.replace(
-    "requests==2.32.3",
+    "requests==2.34.2",
     "requests @ https://example.com/requests.whl",
   );
   const lock = fixture.lock.replace(
@@ -2624,7 +2624,7 @@ test("pdm: an unsupported editable dev requirement preserves other evidence", as
 
 test("pdm: an invalid native version value fails before writes", async (t) => {
   const fixture = createPdmFixture();
-  const manifest = fixture.manifest.replace('urllib3 = "2.2.3"', 'urllib3 = "typo"');
+  const manifest = fixture.manifest.replace('urllib3 = "2.8.0"', 'urllib3 = "typo"');
   writeFileSync(fixture.path, manifest);
   const result = await runNativeFixture(t, fixture.root);
   assert.strictEqual(result.success, false);
@@ -3626,11 +3626,11 @@ test("uv: ambiguous legacy ownership stops before changing an explicit ledger", 
 test("uv: group includes preserve paths", async (t) => {
   const fixture = createUvFixture();
   const manifest = fixture.manifest.replace(
-    'dependencies = ["requests==2.32.3"]',
+    'dependencies = ["requests==2.34.2"]',
     "dependencies = []",
   );
   const groups =
-    '\n[dependency-groups]\nbase = ["requests==2.32.3"]\ndev = [{include-group = "base"}]\n';
+    '\n[dependency-groups]\nbase = ["requests==2.34.2"]\ndev = [{include-group = "base"}]\n';
   writeFileSync(fixture.path, manifest + groups);
   const result = await runNativeFixture(t, fixture.root);
   assert.equal(result.success, true, result.errors.join("\n"));
@@ -3661,7 +3661,7 @@ test("pip: constraints are not override applications", async (t) => {
   const root = join(TEST_DIR, "pip");
   mkdirSync(root, { recursive: true });
   const path = join(root, "requirements.txt");
-  const requirements = "requests == 2.32.3\n-c constraints.txt\nordinary>=2\n";
+  const requirements = "requests == 2.34.2\n-c constraints.txt\nordinary>=2\n";
   writeFileSync(path, requirements);
   writeFileSync(join(root, "constraints.txt"), "urllib3<3\n");
   const result = await runNativeFixture(t, root, { path: "requirements.txt" });
@@ -3732,8 +3732,8 @@ test("pdm: member selection honors root override and appendix settings", async (
 
 test("pdm: configured override file loads before tracking", async (t) => {
   const fixture = createPdmFixture();
-  const source = "urllib3==2.2.3\n";
-  const lock = fixture.lock.replace("urllib3<3,>=1.21.1", "urllib3<2");
+  const source = "urllib3==2.8.0\n";
+  const lock = fixture.lock.replace("urllib3<3,>=1.26", "urllib3<2");
   writeFileSync(fixture.lockPath, lock);
   writeFileSync(join(fixture.root, "overrides.txt"), source);
   writeFileSync(
@@ -3743,7 +3743,7 @@ test("pdm: configured override file loads before tracking", async (t) => {
   const result = await runNativeFixture(t, fixture.root);
   assert.equal(result.success, true, result.errors.join("\n"));
   assert.equal(result.nativeDeclarations?.[0].kind, "override");
-  assert.equal(result.nativeDeclarations?.[0].value, "==2.2.3");
+  assert.equal(result.nativeDeclarations?.[0].value, "==2.8.0");
   assert.equal(result.nativeDeclarations?.[0].source, "overrides.txt");
   assert.match(readFileSync(fixture.configPath, "utf8"), /required by requests/);
   assert.equal(readFileSync(join(fixture.root, "overrides.txt"), "utf8"), source);
@@ -3753,7 +3753,7 @@ test("pdm: URL override files retain transitive dependency attribution", async (
   const fixture = createPdmFixture();
   const source = "urllib3 @ https://example.org/urllib3.whl\n";
   const packages =
-    '[[package]]\nname="requests"\nversion="2.32.3"\ndependencies=["urllib3<2"]\n[[package]]\nname="urllib3"\nversion="2.2.3"\nurl="https://example.org/urllib3.whl"\n';
+    '[[package]]\nname="requests"\nversion="2.34.2"\ndependencies=["urllib3<2"]\n[[package]]\nname="urllib3"\nversion="2.8.0"\nurl="https://example.org/urllib3.whl"\n';
   writePdmPackages(fixture, packages);
   writeFileSync(join(fixture.root, "overrides.txt"), source);
   writeFileSync(fixture.configPath, '{"overrideSource":"overrides.txt"}');
@@ -3772,8 +3772,8 @@ test("pdm: pylock snapshots do not invent edges", async (t) => {
   assert.equal(result.metrics?.packagesScanned, 2);
   assert.equal(result.hasUnusedOverrides, false);
   const audited = snapshot.replace(
-    'version="2.32.3"',
-    'version="2.32.3"\ndependencies=[{name="urllib3",vcs={url="https://example.org/repo"}}]',
+    'version="2.34.2"',
+    'version="2.34.2"\ndependencies=[{name="urllib3",vcs={url="https://example.org/repo"}}]',
   );
   const source = '\n[packages.vcs]\ntype="git"\nurl="https://example.org/repo"\ncommit-id="abc"\n';
   writeFileSync(path, audited + source);
@@ -3839,8 +3839,8 @@ test("poetry: dependencies are not native overrides", async (t) => {
 test("pipenv: lock versions are not overrides", async (t) => {
   const root = join(TEST_DIR, "pipenv");
   mkdirSync(root, { recursive: true });
-  writeFileSync(join(root, "Pipfile"), '[packages]\nrequests="==2.32.3"\n');
-  writeFileSync(join(root, "Pipfile.lock"), '{"default":{"requests":{"version":"==2.32.3"}}}');
+  writeFileSync(join(root, "Pipfile"), '[packages]\nrequests="==2.34.2"\n');
+  writeFileSync(join(root, "Pipfile.lock"), '{"default":{"requests":{"version":"==2.34.2"}}}');
   const result = await runNativeFixture(t, root);
   assert.equal(result.success, true, result.errors.join("\n"));
   assert.equal(result.overrideCount, 0);
@@ -4105,7 +4105,7 @@ test("python review: rejected pip URL errors redact credentials", async (t) => {
 test("python review: PDM public output and ledger redact URL credentials", async (t) => {
   const fixture = createPdmFixture();
   const manifest = fixture.manifest.replace(
-    'urllib3 = "2.2.3"',
+    'urllib3 = "2.8.0"',
     'urllib3 = "https://user:review-secret@example.org/urllib3.whl?token=review-secret"',
   );
   writeFileSync(fixture.path, manifest);

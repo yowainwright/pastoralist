@@ -1,10 +1,36 @@
 import { pnpmGraphFixtures } from "../../fixtures/npm.fixtures";
-import { parsePnpmLockGraph, readPnpmResolvedGraph } from "../../../../src/mgrs/pnpm/utils";
+import {
+  parsePnpmLockGraph,
+  parsePnpmWorkspaceOverrides,
+  readPnpmResolvedGraph,
+  updatePnpmWorkspaceOverrides,
+} from "../../../../src/mgrs/pnpm/utils";
+import fc from "fast-check";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { getDependencyUsage, trackDependencies } from "../../../../src/core/dep-tracker";
+
+test("pnpm override updates preserve other entries and round-trip without changes", () => {
+  const selectors = fc.constantFrom("leaf", "@scope/leaf", "parent@1>leaf");
+  const rangePrefixes = fc.constantFrom("", "^", "~");
+  const versionNumbers = fc.integer({ min: 0, max: 99 });
+  const property = fc.property(selectors, rangePrefixes, versionNumbers, (key, prefix, patch) => {
+    const workspace = 'packages: ["packages/*"]\n';
+    const kept = '  "kept": "2.0.0" # keep this note\n';
+    const input = `${workspace}overrides:\n  "${key}": "1.0.0" # update this pin\n${kept}`;
+    const version = `${prefix}3.1.${patch}`;
+    const expected = { [key]: version, kept: "2.0.0" };
+    const updated = updatePnpmWorkspaceOverrides(input, expected);
+    assert.deepEqual(parsePnpmWorkspaceOverrides(updated), expected);
+    assert.ok(updated.startsWith(workspace));
+    assert.ok(updated.includes(kept));
+    assert.match(updated, /# update this pin/);
+    assert.equal(updatePnpmWorkspaceOverrides(updated, expected), updated);
+  });
+  fc.assert(property);
+});
 
 pnpmGraphFixtures.slice(0, 3).forEach(({ name, content }) => {
   test(`${name} graph includes optional dependency parents`, (t) => {

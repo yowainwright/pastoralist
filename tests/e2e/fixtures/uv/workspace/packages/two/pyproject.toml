@@ -2,4 +2,4 @@
 name = "workspace-two"
 version = "1.0.0"
 requires-python = ">=3.11"
-dependencies = ["requests==2.32.3"]
+dependencies = ["requests==2.34.2"]

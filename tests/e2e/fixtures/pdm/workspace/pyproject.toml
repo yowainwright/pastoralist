@@ -5,7 +5,7 @@ requires-python = ">=3.11"
 dependencies = []
 
 [tool.pdm.resolution.overrides]
-urllib3 = "2.2.3"
+urllib3 = "2.8.0"
 
 [tool.pdm.workspace]
 members = ["packages/*"]

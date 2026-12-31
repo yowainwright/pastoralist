@@ -7,6 +7,7 @@ COPY --from=uv /uv /usr/local/bin/uv
 WORKDIR /app
 COPY tests/e2e/fixtures/uv/ ./fixtures/
 COPY tests/e2e/scripts/test-python.sh ./test.sh
+COPY scripts/release/smoke-npm-uv.sh ./smoke-npm-uv.sh
 
 ENV NODE_ENV=test
 ENV IS_DEBUGGING=false

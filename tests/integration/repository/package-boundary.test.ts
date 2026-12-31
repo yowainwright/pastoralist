@@ -2,6 +2,7 @@ import { assertExcludesText, assertContainsText } from "../../unit/scripts/utils
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { parse } from "yaml";
 
 const readRepositoryFile = (path: string): string =>
   readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
@@ -30,15 +31,32 @@ const cases = [
     },
   },
   {
-    name: "includes both dependency trees in Socket project scans",
+    name: "keeps both project dependency trees in Socket and excludes synthetic fixtures",
     run: () => {
       const socketConfig = readRepositoryFile("socket.yml");
+      const { projectIgnorePaths } = parse(socketConfig);
       const rootPackage = readPackage("package.json");
       const scripts = rootPackage.scripts as Record<string, string>;
 
-      assertExcludesText(socketConfig, "app/**");
+      assert.deepEqual(projectIgnorePaths, ["/tests/e2e/fixtures/", "/tests/sandboxes/"]);
       assertContainsText(scripts["security:socket"], "--report-level warn");
-      assertContainsText(scripts["security:socket"], "app/package.json app/pnpm-lock.yaml");
+      const scanTargets = "package.json pnpm-lock.yaml app/package.json app/pnpm-lock.yaml";
+      assertContainsText(scripts["security:socket"], scanTargets);
+    },
+  },
+  {
+    name: "uses the patched pnpm and cross-spawn versions",
+    run: () => {
+      assert.strictEqual(readPackage("package.json").packageManager, "pnpm@12.31.0");
+      assert.strictEqual(readPackage("app/package.json").packageManager, "pnpm@12.31.0");
+      const rootLock = readRepositoryFile("pnpm-lock.yaml");
+      const docsLock = readRepositoryFile("app/pnpm-lock.yaml");
+      const pnpmResolution = "pnpm:\n        specifier: 12.31.0\n        version: 12.31.0";
+      assertContainsText(rootLock, pnpmResolution);
+      assertContainsText(docsLock, pnpmResolution);
+      assertExcludesText(rootLock, "cross-spawn@7.0.6");
+      const jsManagers = readFileSync("tests/e2e/Dockerfile.js-mgrs", "utf8");
+      assertContainsText(jsManagers, "pnpm@12.31.0");
     },
   },
   {
@@ -48,7 +66,6 @@ const cases = [
       const scripts = rootPackage.scripts as Record<string, string>;
       const setupScript = readRepositoryFile("scripts/setup/setup.sh");
 
-      assert.strictEqual(rootPackage.packageManager, "pnpm@12.5.1");
       assert.strictEqual(scripts.setup, "sh scripts/setup/setup.sh bootstrap");
       assertContainsText(setupScript, "pnpm install");
       assertContainsText(setupScript, "pnpm --dir app install");

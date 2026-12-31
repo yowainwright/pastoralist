@@ -8,7 +8,7 @@
     <module>consumer</module>
   </modules>
   <properties>
-    <lang.version>3.14.0</lang.version>
+    <lang.version>3.18.0</lang.version>
   </properties>
   <dependencyManagement>
     <dependencies>

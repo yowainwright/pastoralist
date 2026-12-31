@@ -15,7 +15,7 @@ check_workspace() {
   cp -R /app/fixtures/workspace /app/workspace
   uv lock --project /app/workspace
   track_native /app/workspace pyproject.toml 1
-  jq -e '.appendix["urllib3@==2.2.3"].dependents | has("workspace-one") and has("workspace-two")' /app/workspace/.pastoralistrc >/dev/null
+  jq -e '.appendix["urllib3@==2.8.0"].dependents | has("workspace-one") and has("workspace-two")' /app/workspace/.pastoralistrc >/dev/null
   cmp /app/fixtures/workspace/pyproject.toml /app/workspace/pyproject.toml
 }
 
@@ -23,18 +23,18 @@ check_pdm_workspace() {
   cp -R /app/fixtures/pdm/workspace /app/pdm-workspace
   pdm lock --project /app/pdm-workspace
   track_native /app/pdm-workspace pyproject.toml 1
-  jq -e '.appendix["urllib3@2.2.3"].dependents | has("pdm-member")' /app/pdm-workspace/.pastoralistrc >/dev/null
+  jq -e '.appendix["urllib3@2.8.0"].dependents | has("pdm-member")' /app/pdm-workspace/.pastoralistrc >/dev/null
 }
 
 check_pdm_file() {
   mkdir -p /app/pdm-file
   cp /app/fixtures/pdm/pyproject.toml /app/pdm-file/
-  printf 'urllib3==2.2.3\n' >/app/pdm-file/overrides.txt
+  printf 'urllib3==2.8.0\n' >/app/pdm-file/overrides.txt
   pdm lock --project /app/pdm-file --override /app/pdm-file/overrides.txt
   printf '{"overrideSource":"overrides.txt"}\n' >/app/pdm-file/.pastoralistrc
   node "$cli" --root /app/pdm-file --outputFormat json >/app/pdm-file/result.json
   jq -e '.success and .overrideCount == 1 and .nativeDeclarations[0].kind == "override"' /app/pdm-file/result.json >/dev/null
-  grep -q 'version = "2.2.3"' /app/pdm-file/pdm.lock
+  grep -q 'version = "2.8.0"' /app/pdm-file/pdm.lock
 }
 
 check_pdm_pylock() {
@@ -53,7 +53,7 @@ main() {
   check_capability poetry pyproject.toml
   check_capability pipenv Pipfile
   mkdir -p /app/hatch
-  cp /app/fixtures/hatch/* /app/hatch/
+  cp /app/fixtures/hatch/{hatch.toml,pyproject.toml} /app/hatch/
   track_native /app/hatch hatch.toml 2
   hatch --version
   cd /app/hatch

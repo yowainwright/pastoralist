@@ -1,6 +1,6 @@
 FROM node:26-alpine@sha256:aadf416b2cdce311a8811ba3f0608a61b77dbf997500e2eafe781b51f6a0b019
 
-RUN npm install --global pnpm@12.5.1
+RUN npm install --global pnpm@12.31.0
 
 COPY dist/ /app/pastoralist/
 COPY package.json /app/pastoralist/package.json
@@ -14,7 +14,7 @@ COPY <<'JSON' package.json
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.5.1",
+  "packageManager": "pnpm@12.31.0",
   "pastoralist": {
     "bestCase": {
       "enabled": true

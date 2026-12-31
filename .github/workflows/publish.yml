@@ -48,21 +48,20 @@ jobs:
         id: pack
         run: |
           npm pack --ignore-scripts --json > npm-pack.json
-          TARBALL="$(node -e "const fs = require('node:fs'); const text = fs.readFileSync('npm-pack.json', 'utf8'); const start = text.indexOf('['); if (start < 0) throw new Error('npm pack JSON output not found'); const [pkg] = JSON.parse(text.slice(start)); console.log(pkg.filename)")"
-          test -n "$TARBALL"
-          echo "tarball=$TARBALL" >> "$GITHUB_OUTPUT"
+          jq -er '.[0] | select(.filename and .version and .integrity) |
+            "tarball=\(.filename)", "version=\(.version)", "integrity=\(.integrity)"' \
+            npm-pack.json >> "$GITHUB_OUTPUT"
 
       - name: Smoke test the packed npm CLI with uv
         env:
           TARBALL: ${{ steps.pack.outputs.tarball }}
+          PACKAGE_VERSION: ${{ steps.pack.outputs.version }}
+          INTEGRITY: ${{ steps.pack.outputs.integrity }}
         run: |
           docker build --target python-smoke -f tests/e2e/Dockerfile.python -t pastoralist-uv-smoke .
           docker run --rm \
             --mount "type=bind,source=$PWD/$TARBALL,target=/app/candidate.tgz,readonly" \
-            pastoralist-uv-smoke bash -euc '
-              npm install --global --ignore-scripts /app/candidate.tgz
-              PASTORALIST_CLI=pastoralist bash /app/test.sh
-            '
+            pastoralist-uv-smoke sh /app/smoke-npm-uv.sh /app/candidate.tgz "$PACKAGE_VERSION" "$INTEGRITY"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -116,10 +115,18 @@ jobs:
         id: release-attestation
         env:
           BUNDLE_PATH: ${{ steps.attest.outputs.bundle-path }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           SIGSTORE_BUNDLE="$TARBALL.sigstore.json"
+          PROVENANCE_BUNDLE="$TARBALL.intoto.jsonl"
           cp "$BUNDLE_PATH" "$SIGSTORE_BUNDLE"
+          jq -ce 'select(.dsseEnvelope.payloadType == "application/vnd.in-toto+json")' \
+            "$BUNDLE_PATH" > "$PROVENANCE_BUNDLE"
+          gh attestation verify "$TARBALL" --bundle "$PROVENANCE_BUNDLE" \
+            --repo "$GITHUB_REPOSITORY" --source-ref "$GITHUB_REF" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/publish.yml"
           echo "sigstore_bundle=$SIGSTORE_BUNDLE" >> "$GITHUB_OUTPUT"
+          echo "provenance_bundle=$PROVENANCE_BUNDLE" >> "$GITHUB_OUTPUT"
 
       - name: Publish npm package
         env:
@@ -138,6 +145,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           SIGSTORE_BUNDLE: ${{ steps.release-attestation.outputs.sigstore_bundle }}
+          PROVENANCE_BUNDLE: ${{ steps.release-attestation.outputs.provenance_bundle }}
           VERSION: ${{ github.ref_name }}
         run: |
           RELEASE_ARGS=()
@@ -148,11 +156,11 @@ jobs:
           fi
 
           if gh release view "$VERSION" > /dev/null 2>&1; then
-            sh scripts/release/upload-assets.sh "$VERSION" "$TARBALL" "$SIGSTORE_BUNDLE"
+            sh scripts/release/upload-assets.sh "$VERSION" "$TARBALL" "$SIGSTORE_BUNDLE" "$PROVENANCE_BUNDLE"
             exit 0
           fi
 
-          gh release create "$VERSION" "$TARBALL" "$SIGSTORE_BUNDLE" \
+          gh release create "$VERSION" "$TARBALL" "$SIGSTORE_BUNDLE" "$PROVENANCE_BUNDLE" \
             --title "$VERSION" \
             --generate-notes \
             "${RELEASE_ARGS[@]}"

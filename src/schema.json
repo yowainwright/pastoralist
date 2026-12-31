@@ -292,7 +292,7 @@
       "additionalProperties": false,
       "properties": {
         "ecosystem": {
-          "enum": ["npm", "PyPI", "Conda", "Maven"]
+          "enum": ["npm", "PyPI", "Conda", "Maven", "Go"]
         },
         "native": {
           "type": "object",
@@ -300,7 +300,18 @@
           "required": ["manager", "name", "value", "kind", "source", "scope", "ecosystem"],
           "properties": {
             "manager": {
-              "enum": ["uv", "pdm", "pip", "conda", "pixi", "poetry", "pipenv", "hatch", "maven"]
+              "enum": [
+                "uv",
+                "pdm",
+                "pip",
+                "conda",
+                "pixi",
+                "poetry",
+                "pipenv",
+                "hatch",
+                "maven",
+                "go"
+              ]
             },
             "name": { "type": "string" },
             "value": { "type": "string" },
@@ -309,7 +320,7 @@
             "root": { "type": "string" },
             "inputs": { "$ref": "#/$defs/stringArray" },
             "scope": { "type": "string" },
-            "ecosystem": { "enum": ["PyPI", "Conda", "Maven"] }
+            "ecosystem": { "enum": ["PyPI", "Conda", "Maven", "Go"] }
           },
           "if": { "properties": { "manager": { "const": "maven" } } },
           "then": {
@@ -318,7 +329,13 @@
               "kind": { "enum": ["override", "constraint"] }
             }
           },
-          "else": { "properties": { "ecosystem": { "enum": ["PyPI", "Conda"] } } }
+          "else": {
+            "if": { "properties": { "manager": { "const": "go" } } },
+            "then": {
+              "properties": { "ecosystem": { "const": "Go" }, "kind": { "const": "override" } }
+            },
+            "else": { "properties": { "ecosystem": { "enum": ["PyPI", "Conda"] } } }
+          }
         },
         "addedDate": {
           "type": "string"

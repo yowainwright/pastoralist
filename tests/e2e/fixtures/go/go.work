@@ -1,0 +1,5 @@
+go 1.26.0
+
+use ./app
+
+replace example.com/lib => ./workspace-fork

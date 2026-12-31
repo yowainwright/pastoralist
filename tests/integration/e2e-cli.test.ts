@@ -1111,6 +1111,323 @@ const assertCompactUvAppendix = (content: string) => {
   assert.strictEqual(entry.ecosystem, "PyPI");
 };
 
+const GO_MODULE = "module example.com/app\n\ngo 1.26.0\n\nrequire example.com/lib v1.2.3\n";
+const GO_LOCAL_REPLACE = "replace example.com/lib v1.2.3 => ./fork\n";
+const GO_LOCAL_KEY = '["go","Go","override","go.mod","v1.2.3","example.com/lib","./fork"]';
+const GO_FORK_KEY =
+  '["go","Go","override","go.mod","","example.com/lib","example.com/fork@v1.4.0"]';
+const GO_PATH = { path: "go.mod" };
+const GO_PREVIEW = { path: "go.mod", dryRun: true };
+
+const readGoAppendix = (path: string): Appendix => JSON.parse(readFileSync(path, "utf8")).appendix;
+
+const saveGoFixture = async (t: TestContext, root = TEST_DIR, options = GO_PATH) => {
+  const result = await runNativeFixture(t, root, options);
+  assert.equal(result.success, true, result.errors.join("\n"));
+  return result;
+};
+
+const seedGoReason = (target: string, key: string, reason: string) => {
+  const appendix = readGoAppendix(target);
+  appendix[key].ledger!.reason = reason;
+  writeFileSync(target, JSON.stringify({ appendix }));
+};
+
+const assertGoRepeatUnchanged = async (t: TestContext, target: string) => {
+  const saved = readFileSync(target, "utf8");
+  const repeated = await saveGoFixture(t);
+  assert.equal(repeated.updated, false);
+  assert.equal(readFileSync(target, "utf8"), saved);
+};
+
+test("go: saves a version-specific local replacement", async (t) => {
+  const file = join(TEST_DIR, "go.mod");
+  const manifest = GO_MODULE + GO_LOCAL_REPLACE;
+  writeFileSync(file, manifest);
+  const result = await saveGoFixture(t);
+  assert.equal(result.overrideCount, 1);
+  const saved = readGoAppendix(join(TEST_DIR, ".pastoralistrc"));
+  assert.deepEqual(Object.keys(saved), [GO_LOCAL_KEY]);
+  const { native, dependents } = saved[GO_LOCAL_KEY];
+  assert.equal(native?.manager, "go");
+  assert.equal(native?.scope, "v1.2.3");
+  assert.equal(native?.value, "./fork");
+  assert.equal(native?.source, "go.mod");
+  assert.match(dependents?.["example.com/app"] ?? "", /dependency usage unknown/);
+  assert.equal(readFileSync(file, "utf8"), manifest);
+});
+
+test("go: refresh retires one selector and keeps the other selector's reason", async (t) => {
+  const file = join(TEST_DIR, "go.mod");
+  const target = join(TEST_DIR, ".pastoralistrc");
+  const wildcard = "example.com/lib => example.com/fork v1.4.0";
+  const manifest = `${GO_MODULE}replace (\n  ${wildcard}\n  example.com/lib v1.2.3 => ./fork\n)\n`;
+  writeFileSync(file, manifest);
+  const first = await saveGoFixture(t);
+  assert.equal(first.overrideCount, 2);
+  await assertGoRepeatUnchanged(t, target);
+  assert.deepEqual(Object.keys(readGoAppendix(target)).toSorted(), [GO_FORK_KEY, GO_LOCAL_KEY]);
+  const reason = "Keep the maintained fork";
+  seedGoReason(target, GO_FORK_KEY, reason);
+  writeFileSync(file, `${GO_MODULE}replace ${wildcard}\n`);
+  await saveGoFixture(t);
+  const updated = readGoAppendix(target);
+  assert.deepEqual(Object.keys(updated), [GO_FORK_KEY]);
+  assert.equal(updated[GO_FORK_KEY].ledger?.reason, reason);
+});
+
+test("go: a require directive produces no override or appendix", async (t) => {
+  writeFileSync(join(TEST_DIR, "go.mod"), GO_MODULE);
+  const result = await runNativeFixture(t, TEST_DIR, GO_PATH);
+  assert.equal(result.success, true, result.errors.join("\n"));
+  assert.equal(result.overrideCount, 0);
+  assert.equal(existsSync(join(TEST_DIR, ".pastoralistrc")), false);
+});
+
+test("go: a malformed manifest preserves the saved appendix", async (t) => {
+  const file = join(TEST_DIR, "go.mod");
+  const target = join(TEST_DIR, ".pastoralistrc");
+  writeFileSync(file, GO_MODULE + GO_LOCAL_REPLACE);
+  const first = await runNativeFixture(t, TEST_DIR, GO_PATH);
+  assert.equal(first.success, true, first.errors.join("\n"));
+  const saved = readFileSync(target, "utf8");
+  writeFileSync(file, GO_MODULE + "replace example.com/lib =>\n");
+  const result = await runNativeFixture(t, TEST_DIR, GO_PATH);
+  assert.equal(result.success, false);
+  assert.match(result.errors.join("\n"), /Could not read Go manifest/);
+  assert.equal(readFileSync(target, "utf8"), saved);
+});
+
+test("go: a missing Go executable leaves the appendix untouched", async (t) => {
+  const target = join(TEST_DIR, ".pastoralistrc");
+  writeFileSync(join(TEST_DIR, "go.mod"), GO_MODULE + GO_LOCAL_REPLACE);
+  writeFileSync(target, "{}\n");
+  const path = process.env.PATH;
+  t.after(() => {
+    if (path === undefined) delete process.env.PATH;
+    else process.env.PATH = path;
+  });
+  process.env.PATH = TEST_DIR;
+  const result = await runNativeFixture(t, TEST_DIR, GO_PATH);
+  assert.equal(result.success, false);
+  assert.match(result.errors.join("\n"), /requires the go executable on PATH/);
+  assert.equal(readFileSync(target, "utf8"), "{}\n");
+});
+
+test("go: saving beside npm requires an explicit appendixSource", async (t) => {
+  const path = createFixture("go-and-npm", singleOverrideManifest);
+  const root = dirname(path);
+  const file = join(root, "go.mod");
+  const target = join(root, ".pastoralistrc");
+  const manifest = GO_MODULE + GO_LOCAL_REPLACE;
+  const npm = readFileSync(path, "utf8");
+  writeFileSync(file, manifest);
+  await saveGoFixture(t, root, GO_PREVIEW);
+  assert.equal(existsSync(target), false);
+  const rejected = await runNativeFixture(t, root, GO_PATH);
+  assert.equal(rejected.success, false);
+  assert.match(rejected.errors.join("\n"), /appendixSource/);
+  assert.equal(existsSync(target), false);
+  assert.equal(readFileSync(path, "utf8"), npm);
+  assert.equal(readFileSync(file, "utf8"), manifest);
+  const defaultRun = await runNativeFixture(t, root);
+  assert.equal(defaultRun.success, true, defaultRun.errors.join("\n"));
+  assert.equal(defaultRun.nativeDeclarations?.length ?? 0, 0);
+});
+
+test("go: an explicit appendixSource preserves other entries beside Python", async (t) => {
+  const fixture = createUvFixture();
+  writeFileSync(join(fixture.root, "go.mod"), GO_MODULE + GO_LOCAL_REPLACE);
+  const rejected = await runNativeFixture(t, fixture.root, GO_PATH);
+  assert.equal(rejected.success, false);
+  assert.equal(existsSync(fixture.configPath), false);
+  const python = await runNativeFixture(t, fixture.root);
+  assert.equal(python.success, true, python.errors.join("\n"));
+  const appendix = readGoAppendix(fixture.configPath);
+  const target = join(fixture.root, "ledger.json");
+  writeFileSync(target, JSON.stringify({ appendix }));
+  const settings = '{"appendixSource":"ledger.json"}\n';
+  writeFileSync(fixture.configPath, settings);
+  await saveGoFixture(t, fixture.root);
+  const updated = readGoAppendix(target);
+  assert.equal(updated[GO_LOCAL_KEY].ecosystem, "Go");
+  assert.deepEqual(updated["urllib3@==2.8.0"], appendix["urllib3@==2.8.0"]);
+  assert.equal(readFileSync(fixture.configPath, "utf8"), settings);
+  assertNativeFilesUnchanged(fixture);
+});
+
+const GO_WORK_PATH = { path: "go.work" };
+const GO_MEMBER_PATH = { path: "app/go.mod" };
+const GO_WORK = "go 1.26.0\n\nuse ./app\n";
+const GO_WORK_REPLACE = "replace example.com/lib => ./workspace-fork\n";
+const GO_WORK_EXACT_REPLACE = "replace example.com/lib v1.2.3 => ./workspace-fork\n";
+const GO_MEMBER_REPLACE = "replace example.com/lib v1.2.3 => ../module-fork\n";
+const GO_SHARED_REPLACE = "replace example.com/lib => ../shared\n";
+const GO_WORK_KEY = '["go","Go","override","go.work","","example.com/lib","./workspace-fork"]';
+
+const writeGoMember = (name: string, manifest: string) => {
+  const path = join(TEST_DIR, name, "go.mod");
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, manifest);
+  return path;
+};
+
+test("go: workspace wildcard takes precedence over a member's exact replacement", async (t) => {
+  const module = GO_MODULE + GO_MEMBER_REPLACE;
+  const member = writeGoMember("app", module);
+  const work = GO_WORK + GO_WORK_REPLACE;
+  const file = join(TEST_DIR, "go.work");
+  writeFileSync(file, work);
+  const workspace = await saveGoFixture(t, TEST_DIR, GO_WORK_PATH);
+  assert.equal(workspace.overrideCount, 1);
+  const saved = readGoAppendix(join(TEST_DIR, ".pastoralistrc"));
+  assert.deepEqual(Object.keys(saved), [GO_WORK_KEY]);
+  assert.equal(saved[GO_WORK_KEY].native?.source, "go.work");
+  assert.equal(saved[GO_WORK_KEY].native?.scope, "");
+  assert.equal(saved[GO_WORK_KEY].native?.value, "./workspace-fork");
+  const standalone = await saveGoFixture(t, TEST_DIR, GO_MEMBER_PATH);
+  assert.equal(standalone.overrideCount, 1);
+  assert.equal(standalone.nativeDeclarations?.[0]?.value, "../module-fork");
+  assert.equal(readFileSync(member, "utf8"), module);
+  assert.equal(readFileSync(file, "utf8"), work);
+});
+
+test("go: a workspace exact replacement retains the member wildcard and unrelated declarations", async (t) => {
+  const module =
+    GO_MODULE +
+    GO_MEMBER_REPLACE +
+    "replace example.com/lib => ../fallback\nreplace example.com/other => ../other-fork\n";
+  writeGoMember("app", module);
+  writeFileSync(join(TEST_DIR, "go.work"), GO_WORK + GO_WORK_EXACT_REPLACE);
+  const result = await runNativeFixture(t, TEST_DIR, GO_WORK_PATH);
+  assert.equal(result.success, true, result.errors.join("\n"));
+  assert.equal(result.overrideCount, 3);
+  const appendix = readGoAppendix(join(TEST_DIR, ".pastoralistrc"));
+  assert.deepEqual(Object.keys(appendix).toSorted(), [
+    '["go","Go","override","app/go.mod","","example.com/lib","../fallback"]',
+    '["go","Go","override","app/go.mod","","example.com/other","../other-fork"]',
+    '["go","Go","override","go.work","v1.2.3","example.com/lib","./workspace-fork"]',
+  ]);
+});
+
+const createGoConflictFixture = () => {
+  const members = "go 1.26.0\n\nuse (\n  ./app\n  ./nested/other\n)\n";
+  const file = join(TEST_DIR, "go.work");
+  const target = join(TEST_DIR, ".pastoralistrc");
+  const other = GO_MODULE.replace("example.com/app", "example.com/other");
+  writeGoMember("app", GO_MODULE + GO_SHARED_REPLACE);
+  const path = writeGoMember(
+    "nested/other",
+    other + GO_SHARED_REPLACE.replace("../shared", "../../shared"),
+  );
+  writeFileSync(file, members);
+  const fixture = { file, target, members, other, path };
+  return fixture;
+};
+
+test("go: saves when an exact workspace replacement covers a module with conflicting member wildcards", async (t) => {
+  const { file, target, members, other, path } = createGoConflictFixture();
+  writeFileSync(path, other + GO_SHARED_REPLACE);
+  writeFileSync(file, members + GO_WORK_EXACT_REPLACE);
+  const result = await saveGoFixture(t, TEST_DIR, GO_WORK_PATH);
+  assert.equal(result.overrideCount, 3);
+  const appendix = readGoAppendix(target);
+  assert.deepEqual(Object.keys(appendix).toSorted(), [
+    '["go","Go","override","app/go.mod","","example.com/lib","../shared"]',
+    '["go","Go","override","go.work","v1.2.3","example.com/lib","./workspace-fork"]',
+    '["go","Go","override","nested/other/go.mod","","example.com/lib","../shared"]',
+  ]);
+});
+
+test("go: member replacements compare targets relative to their declaring files", async (t) => {
+  const { file, target, members, other, path } = createGoConflictFixture();
+  const first = await saveGoFixture(t, TEST_DIR, GO_WORK_PATH);
+  assert.equal(first.overrideCount, 2);
+  const saved = readFileSync(target, "utf8");
+  writeFileSync(path, other + GO_SHARED_REPLACE);
+  const conflict = await runNativeFixture(t, TEST_DIR, GO_WORK_PATH);
+  assert.equal(conflict.success, false);
+  assert.match(conflict.errors.join("\n"), /conflicting Go replacements.*example\.com\/lib/i);
+  assert.equal(readFileSync(target, "utf8"), saved);
+  writeFileSync(file, members + GO_WORK_REPLACE);
+  await saveGoFixture(t, TEST_DIR, GO_WORK_PATH);
+  assert.deepEqual(Object.keys(readGoAppendix(target)), [GO_WORK_KEY]);
+});
+
+const rejectedGoMembers = [
+  { name: "./missing", error: /missing.*go\.mod/i },
+  { name: "./escape", error: /outside the project root/i },
+];
+
+test("go: uses a symlinked member manifest's declared path", async (t) => {
+  const shared = writeGoMember("templates", GO_MODULE + GO_LOCAL_REPLACE);
+  const app = join(TEST_DIR, "app");
+  mkdirSync(app);
+  symlinkSync(shared, join(app, "go.mod"), "file");
+  const work = GO_WORK + "use ./other\n";
+  const other = "module example.com/other\n\ngo 1.26.0\n";
+  writeGoMember("other", other + GO_LOCAL_REPLACE.replace("./fork", "../app/fork"));
+  writeFileSync(join(TEST_DIR, "go.work"), work);
+  const result = await saveGoFixture(t, TEST_DIR, GO_WORK_PATH);
+  const sources = result.nativeDeclarations?.map(({ source }) => source);
+  assert.deepEqual(sources, ["app/go.mod", "other/go.mod"]);
+});
+
+test("go: duplicate workspace member paths preserve the saved appendix", async (t) => {
+  writeGoMember("app", GO_MODULE + GO_MEMBER_REPLACE);
+  const work = join(TEST_DIR, "go.work");
+  const target = join(TEST_DIR, ".pastoralistrc");
+  const manifest = GO_WORK + GO_WORK_REPLACE;
+  writeFileSync(work, manifest);
+  await saveGoFixture(t, TEST_DIR, GO_WORK_PATH);
+  const saved = readFileSync(target, "utf8");
+  writeFileSync(work, manifest + "use ./nested/../app\n");
+  const result = await runNativeFixture(t, TEST_DIR, GO_WORK_PATH);
+  assert.equal(result.success, false);
+  assert.match(result.errors.join("\n"), /duplicate Go workspace member/i);
+  assert.equal(readFileSync(target, "utf8"), saved);
+});
+
+rejectedGoMembers.forEach(({ name, error }) => {
+  test(`go: rejecting workspace member ${name} preserves the saved appendix`, async (t) => {
+    writeGoMember("project/app", GO_MODULE + GO_MEMBER_REPLACE);
+    const external = writeGoMember("outside", GO_MODULE);
+    const root = join(TEST_DIR, "project");
+    symlinkSync(dirname(external), join(root, "escape"), "junction");
+    const file = join(root, "go.work");
+    const target = join(root, ".pastoralistrc");
+    writeFileSync(file, GO_WORK + GO_WORK_REPLACE);
+    const first = await runNativeFixture(t, root, GO_WORK_PATH);
+    assert.equal(first.success, true, first.errors.join("\n"));
+    const saved = readFileSync(target, "utf8");
+    writeFileSync(file, GO_WORK + GO_WORK_REPLACE + `use ${name}\n`);
+    const result = await runNativeFixture(t, root, GO_WORK_PATH);
+    assert.equal(result.success, false);
+    assert.match(result.errors.join("\n"), error);
+    assert.equal(readFileSync(target, "utf8"), saved);
+  });
+});
+
+test("go: refreshing a shared workspace appendix preserves its reason and standalone entries", async (t) => {
+  writeGoMember("app", GO_MODULE + GO_MEMBER_REPLACE);
+  const work = join(TEST_DIR, "go.work");
+  const target = join(TEST_DIR, "ledger.json");
+  const extra = "replace example.com/extra => ./extra-fork\n";
+  writeFileSync(join(TEST_DIR, ".pastoralistrc"), '{"appendixSource":"ledger.json"}\n');
+  writeFileSync(work, GO_WORK + GO_WORK_REPLACE + extra);
+  await saveGoFixture(t, TEST_DIR, GO_MEMBER_PATH);
+  const savedModule = readGoAppendix(target);
+  await saveGoFixture(t, TEST_DIR, GO_WORK_PATH);
+  const reason = "Keep the workspace fork";
+  seedGoReason(target, GO_WORK_KEY, reason);
+  writeFileSync(work, GO_WORK + GO_WORK_REPLACE);
+  await saveGoFixture(t, TEST_DIR, GO_WORK_PATH);
+  const saved = readGoAppendix(target);
+  assert.equal(saved[GO_WORK_KEY].ledger?.reason, reason);
+  delete saved[GO_WORK_KEY];
+  assert.deepEqual(saved, savedModule);
+});
+
 const unsupportedJavaInputs = [
   ["build.gradle", "resolutionStrategy.force 'g:a:1'"],
   ["build.gradle.kts", 'resolutionStrategy.force("g:a:1")'],

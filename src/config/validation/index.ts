@@ -333,6 +333,10 @@ function isAppendixEcosystem(value: unknown): boolean {
 }
 
 const validNativeKind = (value: Record<string, unknown>): boolean => {
+  if (value.manager === "go") {
+    const valid = value.kind === "override" && value.ecosystem === "Go";
+    return valid;
+  }
   if (value.manager !== "maven") {
     const known = NATIVE_DECLARATION_KINDS.has(String(value.kind));
     const python = value.ecosystem === "PyPI" || value.ecosystem === "Conda";

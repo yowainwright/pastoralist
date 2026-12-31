@@ -19,6 +19,7 @@ import { CONFIG_FILES, SECURITY_CONFIG_FIELDS, UNSUPPORTED_TYPESCRIPT_CONFIG } f
 import { validateConfig } from "./validation";
 import { isRecord, parsePackageJson } from "../utils";
 import { loadTargetAppendix, resolveAppendixTarget } from "../core/appendix";
+import { loadGoProject } from "../mgrs/go";
 import { loadMavenProject } from "../mgrs/java/maven";
 import { assertNativeTrackingOptions } from "../mgrs/utils";
 import { detectPythonManager, resolvePythonInput, loadPythonProject } from "../mgrs/py";
@@ -27,6 +28,11 @@ import type { NativeProject } from "../mgrs/types";
 
 const configCache = new Map<string, LoadedConfig>();
 const log = logger({ file: "config/index.ts" });
+const NATIVE_MANIFEST_LOADERS = new Map<string, typeof loadMavenProject | typeof loadGoProject>([
+  ["pom.xml", loadMavenProject],
+  ["go.mod", loadGoProject],
+  ["go.work", loadGoProject],
+]);
 
 export const clearConfigCache = (): void => {
   configCache.clear();
@@ -452,6 +458,19 @@ const assertMavenDestination = (root: string, options: Options): void => {
   );
 };
 
+const assertGoDestination = (loaded: LoadedConfig, options: Options): void => {
+  const project = options.nativeProject;
+  const explicitDestination = options.dryRun || loaded.config?.appendixSource;
+  const protectDefault = project?.manager === "go" && !explicitDestination;
+  if (!protectDefault) return;
+  const root = loaded.appendixTarget ? dirname(loaded.appendixTarget.path) : project.root!;
+  const occupied = existsSync(resolve(root, "package.json")) || resolvePythonInput(root);
+  if (!occupied) return;
+  throw new Error(
+    "Go tracking would share the default npm or Python appendix. Set appendixSource.",
+  );
+};
+
 const mergeExternalConfig = (
   configRoot: string,
   options: Options,
@@ -460,6 +479,7 @@ const mergeExternalConfig = (
 ): MergedExternalConfig => {
   assertNativeAppendixTarget(options, loaded);
   assertMavenDestination(configRoot, options);
+  assertGoDestination(loaded, options);
   const pastoralist = createPastoralistField(loaded.config);
   const config = Object.assign({}, packageConfig, pastoralist);
   const { appendixTarget } = loaded;
@@ -531,8 +551,13 @@ const resolveCliManifestPath = (options: Options): string => {
   return path;
 };
 
-const loadMavenInput = async (path: string, deps: CliConfigDeps, root: string) => {
-  const project = loadMavenProject(path, root);
+const loadNativeManifestInput = async (
+  path: string,
+  deps: CliConfigDeps,
+  root: string,
+  loadProject: typeof loadMavenProject | typeof loadGoProject,
+) => {
+  const project = loadProject(path, root);
   const local = dirname(path);
   const primary = await loadMergedConfig(root, undefined, deps);
   const useLocal = !primary.config && resolve(root) !== local;
@@ -542,18 +567,24 @@ const loadMavenInput = async (path: string, deps: CliConfigDeps, root: string) =
   return input;
 };
 
+const loadPythonInput = async (path: string, deps: CliConfigDeps, configRoot: string) => {
+  const external = await loadMergedConfig(configRoot, undefined, deps);
+  const project = loadPythonProject(path, external.config?.overrideSource, configRoot);
+  const appendixEcosystem = "PyPI" as const;
+  const input = Object.assign({}, project, { appendixEcosystem, configRoot, external });
+  return input;
+};
+
 const loadProjectInput = async (path: string, deps: CliConfigDeps, configRoot: string) => {
   const absolute = resolve(path);
-  if (basename(absolute) === "pom.xml") {
-    const project = loadMavenInput(absolute, deps, configRoot);
+  const loadProject = NATIVE_MANIFEST_LOADERS.get(basename(absolute));
+  if (loadProject) {
+    const project = loadNativeManifestInput(absolute, deps, configRoot, loadProject);
     return project;
   }
   if (isPythonInput(absolute)) {
-    const external = await loadMergedConfig(configRoot, undefined, deps);
-    const project = loadPythonProject(absolute, external.config?.overrideSource, configRoot);
-    const appendixEcosystem = "PyPI" as const;
-    const nativeInput = Object.assign({}, project, { appendixEcosystem, configRoot, external });
-    return nativeInput;
+    const project = loadPythonInput(absolute, deps, configRoot);
+    return project;
   }
   const config = loadPackageConfig(path, deps);
   const external = await loadMergedConfig(configRoot, config.pastoralist, deps);

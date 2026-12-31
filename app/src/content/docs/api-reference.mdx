@@ -41,8 +41,8 @@ summary mode and does not modify `package.json`.
 > Type: **`string`**
 > Default: auto-detect the project manifest
 
-Select `package.json`, a supported Python manifest, a requirements file, Conda pins, or `pom.xml`.
-Maven requires an explicit path. If the directory contains both
+Select `package.json`, a supported Python manifest, a requirements file, Conda pins,
+`pom.xml`, `go.mod`, or `go.work`. Maven and Go require an explicit path. If the directory contains both
 a JavaScript project and a Python project, pass the path to the one you want to track.
 If uv and PDM both claim the Python manifest, Pastoralist reports an ambiguity before writing.
 
@@ -693,6 +693,28 @@ Choose a `--root` containing all modules and local parents. Missing files,
 cycles, duplicate modules, paths outside that root and mismatched parent
 coordinates stop the scan before any write. Profiles, unresolved properties,
 security checks, fixes, best-case selection and removal remain unsupported.
+
+### Go Modules
+
+```bash
+pastoralist --path go.mod
+pastoralist --path go.work
+```
+
+Install Go and put `go` on `PATH`. Pastoralist reads `replace` directives offline
+and saves them to `.pastoralistrc` or the JSON file configured by
+`appendixSource`. Set `appendixSource` when npm or Python uses the same
+config directory.
+
+Selecting `go.mod` tracks that module's replacements. Selecting `go.work`
+includes the modules listed by `use` and applies workspace precedence.
+Each entry records the declaring file, the original module and optional
+version, and the replacement path or module version. A missing or out-of-root
+member stops the scan before saving. For modules without a workspace replacement,
+the scan also rejects conflicts between member replacements for the same selector.
+
+Dependency usage is marked unknown because Pastoralist reads declarations
+without resolving the Go module graph. Go support covers tracking.
 
 ## Examples
 

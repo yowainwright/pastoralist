@@ -698,7 +698,7 @@ const resolvedVersionConfig = {
   appendix: resolvedVersionAppendix,
 };
 
-["npm", "PyPI", "Maven", "Go"].forEach((ecosystem) => {
+["npm", "PyPI", "Maven", "Go", "Cargo"].forEach((ecosystem) => {
   test(`validateConfig - accepts ${ecosystem} appendix ownership in strict mode`, () => {
     const item = { addedDate: "2026-11-16", ecosystem };
     const appendix = { "pkg@1": item };
@@ -710,6 +710,7 @@ const resolvedVersionConfig = {
       "Conda",
       "Maven",
       "Go",
+      "Cargo",
     ]);
   });
 });
@@ -1110,7 +1111,25 @@ test("native provenance accepts Go overrides and rejects other kinds and ecosyst
   assert.equal(safeValidateConfig(nativeProvenanceConfig(ecosystem, "Go")), undefined);
 });
 
-["npm", "PyPI", "Conda", "Maven", "Go"].forEach((ecosystem) => {
+test("native provenance accepts Cargo patches and rejects other kinds and ecosystems", () => {
+  const native = {
+    manager: "cargo",
+    name: "demo",
+    value: '{"key":"demo","target":{"path":"./fork"}}',
+    kind: "override",
+    source: ".cargo/config.toml",
+    scope: "crates-io",
+    ecosystem: "Cargo",
+  };
+  const config = nativeProvenanceConfig(native, "Cargo");
+  assert.deepEqual(validateConfig(config), config);
+  const kind = Object.assign({}, native, { kind: "constraint" });
+  const ecosystem = Object.assign({}, native, { ecosystem: "Go" });
+  assert.equal(safeValidateConfig(nativeProvenanceConfig(kind, "Cargo")), undefined);
+  assert.equal(safeValidateConfig(nativeProvenanceConfig(ecosystem, "Cargo")), undefined);
+});
+
+["npm", "PyPI", "Conda", "Maven", "Go", "Cargo"].forEach((ecosystem) => {
   test(`appendix ecosystem rejects an array containing ${ecosystem}`, () => {
     const values = [ecosystem];
     const item = { ecosystem: values };

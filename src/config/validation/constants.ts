@@ -46,7 +46,7 @@ export const SECURITY_BOOLEAN_FIELDS = [
 
 export const APPENDIX_COLLECTION_FIELDS = ["overridePaths", "resolutionPaths"] as const;
 
-export const APPENDIX_ECOSYSTEMS = new Set(["npm", "PyPI", "Conda", "Maven", "Go"]);
+export const APPENDIX_ECOSYSTEMS = new Set(["npm", "PyPI", "Conda", "Maven", "Go", "Cargo"]);
 
 export const NATIVE_DECLARATION_FIELDS = [
   "manager",
@@ -69,6 +69,7 @@ export const NATIVE_DECLARATION_MANAGERS = new Set([
   "hatch",
   "maven",
   "go",
+  "cargo",
 ]);
 
 export const NATIVE_DECLARATION_KINDS = new Set(["override", "constraint", "pin", "source"]);

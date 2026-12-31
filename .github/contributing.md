@@ -20,6 +20,29 @@ Let users keep the same `pastoralist` object in the format their project already
 
 For structured data files, write the appendix back into the selected file and preserve unrelated settings and comments. Honor `appendixSource` when the user chooses a separate destination. For settings supplied by a Makefile or TypeScript config, keep the generated appendix in a separate data file.
 
+## Add a package manager or language
+
+Use the same contract for each manager. Read declarations from the native manifest and configuration, use the lockfile or resolved dependency graph to establish usage, and save the result in the shared appendix.
+
+1. **Define and test project selection.** Identify the manifest, configuration files, and workspace root. Support plain `pastoralist` for an unambiguous project and `--path` for explicit selection. Test mixed projects so the new manager preserves existing input choices. Start with a failing CLI integration test.
+2. **Read effective declarations.** Reuse the existing loader and parsers. Match the native tool’s workspace, inheritance, and configuration precedence. Preserve declaration kind, source, scope, and package identity, including aliases or qualifiers that distinguish entries. Keep types, runtime validation, and the JSON schema in sync.
+3. **Verify usage.** Match each declaration to the resolved package using its full identity. Report used or unused when the evidence supports it. If lock or graph evidence is missing, stale, or ambiguous, keep readable declarations with usage marked unknown and report the reason. Test verified usage and the unknown fallback.
+4. **Save through the existing appendix writer.** Honor `appendixSource`, use stable declaration keys, and retain notes and other managers’ entries. Test a first save, a repeat save, and a refresh after removing a declaration. Check that a normal run writes only to the selected appendix destination and that previews and rejected inputs write nothing. Use the existing guard for tracking-only managers.
+5. **Compare with the native tool.** Use the same fixture with the real manager in a pinned Docker image. Compare effective declarations and any claimed usage with native output. Exercise the built CLI and standalone binary, and wire the fixture into the existing runners. Record the versions, commands, expected and observed results, and any gaps. [CLI and Docker testing](../tests/e2e/README.md)
+6. **Document the supported behavior.** Update CLI help, the README, and the API reference with selection examples, native tool requirements, supported declarations, and usage limits.
+
+### File map
+
+| Area                        | Where to work                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Manager reader              | Put manifest, configuration, and lockfile readers in `src/mgrs/<manager>/`. Use the existing ecosystem directory where one exists. See [Go](../src/mgrs/go/) and [PDM](../src/mgrs/py/pdm/).                                                                                                                                                                                                                                                                        |
+| Discovery and loading       | [src/config/index.ts](../src/config/index.ts) selects CLI inputs. The [JavaScript registry](../src/mgrs/index.ts) and [Python loader](../src/mgrs/py/index.ts) select managers within those ecosystems.                                                                                                                                                                                                                                                             |
+| Shared types and validation | [src/mgrs/types.ts](../src/mgrs/types.ts) defines the manager and declaration types. Update [src/types.ts](../src/types.ts), [src/config/validation/](../src/config/validation/), and [src/schema.json](../src/schema.json) when the public appendix shape or accepted values change.                                                                                                                                                                               |
+| Usage and appendix          | Reuse [src/core/dep-tracker/](../src/core/dep-tracker/) for usage, [src/core/update/index.ts](../src/core/update/index.ts) for appendix updates, and [src/mgrs/utils.ts](../src/mgrs/utils.ts) for declaration keys and the tracking guard.                                                                                                                                                                                                                         |
+| CLI and unit tests          | Add public behavior cases to [tests/integration/e2e-cli.test.ts](../tests/integration/e2e-cli.test.ts). Put unit tests under [tests/unit/](../tests/unit/) and mirror the source path.                                                                                                                                                                                                                                                                              |
+| Native fixtures and runners | Put the fixture in `tests/e2e/fixtures/<manager>/`, the pinned image in `tests/e2e/Dockerfile.<manager>`, and the comparison in `tests/e2e/scripts/test-<manager>.sh`. Register it in [Compose](../tests/e2e/docker-compose.yml) and the [Docker](../tests/e2e/scripts/run-e2e-tests.sh) and [binary](../tests/e2e/scripts/test-binary.sh) runners. Update [package scripts](../package.json) or [CI](workflows/ci.yml) if the fixture needs a separate invocation. |
+| User-facing docs            | Update [CLI help](../src/cli/parser/constants.ts), the [README](../README.md#supported-package-managers), and the [API reference](../app/src/content/docs/api-reference.mdx#other-package-managers).                                                                                                                                                                                                                                                                |
+
 ## Set up locally
 
 Use Node 26 and the pnpm version pinned in [package.json](../package.json). From the repository root, run
@@ -29,6 +52,13 @@ pnpm run setup
 ```
 
 This installs the root and docs dependencies, sets up the lint tools, builds Pastoralist and runs unit tests.
+
+Full validation and binary tests also need `go` and Cargo 1.100.1 on `PATH`.
+
+```sh
+rustup toolchain install 1.100.1 --profile minimal
+RUSTUP_TOOLCHAIN=1.100.1 pnpm run validate
+```
 
 After `pnpm install`, run `pnpm run setup:tools` to install just the lint tools. The [installer](../scripts/lint/tools.ts) downloads [pinned releases](../scripts/lint/tools.json) of fs-lint, ShellCheck, shfmt and shellcheck-legibility for macOS and Linux on x64 and ARM64. The first install needs network access and `tar` with gzip support. On Linux, fs-lint requires glibc 2.34 or newer. The installer verifies SHA-256 checksums and keeps each platform’s binaries in `.cache/lint-tools/<os>-<arch>/`.
 

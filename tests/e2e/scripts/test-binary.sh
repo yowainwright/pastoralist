@@ -201,6 +201,13 @@ test_go_tracking() {
   printf '[PASS] binary Go module and workspace tracking with Go on PATH\n'
 }
 
+test_rust_tracking() {
+  fixtures="$ROOT_DIR/tests/e2e/fixtures/rust"
+  comparison="$ROOT_DIR/tests/e2e/scripts/test-rust.sh"
+  (cd "$temp_dir" && sh "$comparison" "$fixtures" "$isolated_bin")
+  printf '[PASS] binary Cargo patch tracking with Cargo on PATH\n'
+}
+
 test_yarn_tracking() {
   yarn_project="$temp_dir/yarn"
   mkdir -p "$yarn_project"
@@ -234,6 +241,7 @@ main() {
   test_native_tracking pipenv Pipfile 0
   test_maven_tracking
   test_go_tracking
+  test_rust_tracking
   test_yarn_tracking
 }
 

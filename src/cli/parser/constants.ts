@@ -57,6 +57,7 @@ Options:
   --outputFormat <format>               Output format: text (default) or json
   -p, --path <path>                     Select a manifest, requirements file, or Conda pins
                                        Explicit input required for pom.xml, go.mod, and go.work
+                                       Use --path Cargo.toml to select Cargo in a mixed project
   -d, --depPaths [paths...]             Specifies glob paths to package.jsons
   --ignore [paths...]                   Specifies glob paths to ignore
   -r, --root <root>                     Specifies a root path

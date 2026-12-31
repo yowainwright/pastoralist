@@ -18,6 +18,7 @@ import { mavenDependencyKey } from "../../mgrs/java/maven";
 import { assertNativeTrackingOptions, nativeDeclarationKey } from "../../mgrs/utils";
 import type {
   EcosystemDeclaration,
+  CargoDeclaration,
   GoDeclaration,
   MavenDeclaration,
   NativeDeclaration,
@@ -249,8 +250,9 @@ const buildNativeEntry = (
     const entry = buildMavenEntry(ctx, declaration);
     return entry;
   }
-  if (declaration.ecosystem === "Go") {
-    const entry = buildGoEntry(ctx, declaration);
+  const replacesSource = declaration.ecosystem === "Go" || declaration.ecosystem === "Cargo";
+  if (replacesSource) {
+    const entry = buildReplacementEntry(ctx, declaration);
     return entry;
   }
   const { name, value } = declaration;
@@ -260,11 +262,17 @@ const buildNativeEntry = (
   return entry;
 };
 
-const buildGoEntry = (ctx: UpdateContext, declaration: GoDeclaration): AppendixItem => {
+const buildReplacementEntry = (
+  ctx: UpdateContext,
+  declaration: GoDeclaration | CargoDeclaration,
+): AppendixItem => {
   const { name, source } = declaration;
   const project = ctx.config?.name ?? source;
+  const nativeProject = ctx.options.nativeProject!;
+  const key = nativeDeclarationKey(nativeProject.manager, declaration);
+  const tracked = nativeProject.declarationDependents?.get(key);
   const usage = `${name} ${UNKNOWN_DEPENDENCY_LABEL}`;
-  const dependents = { [project]: usage };
+  const dependents = tracked ?? { [project]: usage };
   const entry = buildDeclarationItem(ctx, name, dependents);
   return entry;
 };

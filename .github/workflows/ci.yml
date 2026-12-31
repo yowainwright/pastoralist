@@ -88,6 +88,8 @@ jobs:
 
   build:
     runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: "1.100.1"
 
     steps:
       - name: Checkout
@@ -108,6 +110,8 @@ jobs:
             app/pnpm-lock.yaml
 
       - run: pnpm install --frozen-lockfile
+      - name: Install Rust for Cargo tests
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       - name: Check test manifest policy
         run: pnpm run check:test-manifests
       - name: Lint unit test paths

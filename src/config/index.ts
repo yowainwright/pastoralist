@@ -20,6 +20,7 @@ import { validateConfig } from "./validation";
 import { isRecord, parsePackageJson } from "../utils";
 import { loadTargetAppendix, resolveAppendixTarget } from "../core/appendix";
 import { loadGoProject } from "../mgrs/go";
+import { loadCargoProject } from "../mgrs/cargo";
 import { loadMavenProject } from "../mgrs/java/maven";
 import { assertNativeTrackingOptions } from "../mgrs/utils";
 import { detectPythonManager, resolvePythonInput, loadPythonProject } from "../mgrs/py";
@@ -28,10 +29,16 @@ import type { NativeProject } from "../mgrs/types";
 
 const configCache = new Map<string, LoadedConfig>();
 const log = logger({ file: "config/index.ts" });
-const NATIVE_MANIFEST_LOADERS = new Map<string, typeof loadMavenProject | typeof loadGoProject>([
+type NativeManifestLoader =
+  | typeof loadMavenProject
+  | typeof loadGoProject
+  | typeof loadCargoProject;
+
+const NATIVE_MANIFEST_LOADERS = new Map<string, NativeManifestLoader>([
   ["pom.xml", loadMavenProject],
   ["go.mod", loadGoProject],
   ["go.work", loadGoProject],
+  ["Cargo.toml", loadCargoProject],
 ]);
 
 export const clearConfigCache = (): void => {
@@ -458,16 +465,20 @@ const assertMavenDestination = (root: string, options: Options): void => {
   );
 };
 
-const assertGoDestination = (loaded: LoadedConfig, options: Options): void => {
-  const project = options.nativeProject;
+const assertMixedNativeDestination = (loaded: LoadedConfig, options: Options): void => {
+  const { nativeProject } = options;
+  if (!nativeProject) return;
+  const { manager } = nativeProject;
+  const guarded = manager === "go" || manager === "cargo";
+  if (!guarded) return;
   const explicitDestination = options.dryRun || loaded.config?.appendixSource;
-  const protectDefault = project?.manager === "go" && !explicitDestination;
-  if (!protectDefault) return;
-  const root = loaded.appendixTarget ? dirname(loaded.appendixTarget.path) : project.root!;
+  if (explicitDestination) return;
+  const target = loaded.appendixTarget;
+  const root = target ? dirname(target.path) : nativeProject.root!;
   const occupied = existsSync(resolve(root, "package.json")) || resolvePythonInput(root);
   if (!occupied) return;
   throw new Error(
-    "Go tracking would share the default npm or Python appendix. Set appendixSource.",
+    `${options.appendixEcosystem} tracking would share the default npm or Python appendix. Set appendixSource.`,
   );
 };
 
@@ -479,7 +490,7 @@ const mergeExternalConfig = (
 ): MergedExternalConfig => {
   assertNativeAppendixTarget(options, loaded);
   assertMavenDestination(configRoot, options);
-  assertGoDestination(loaded, options);
+  assertMixedNativeDestination(loaded, options);
   const pastoralist = createPastoralistField(loaded.config);
   const config = Object.assign({}, packageConfig, pastoralist);
   const { appendixTarget } = loaded;
@@ -547,6 +558,10 @@ const resolveCliManifestPath = (options: Options): string => {
     throw new Error(
       "Multiple ecosystems detected; select --path pyproject.toml or --path package.json",
     );
+  const canSelectCargo = !python && !hasJavaScriptManifest;
+  const cargo = resolve(root, "Cargo.toml");
+  const useCargo = canSelectCargo && existsSync(cargo);
+  if (useCargo) return cargo;
   const path = python ?? resolvePathFromRoot("package.json", options.root);
   return path;
 };
@@ -555,7 +570,7 @@ const loadNativeManifestInput = async (
   path: string,
   deps: CliConfigDeps,
   root: string,
-  loadProject: typeof loadMavenProject | typeof loadGoProject,
+  loadProject: NativeManifestLoader,
 ) => {
   const project = loadProject(path, root);
   const local = dirname(path);

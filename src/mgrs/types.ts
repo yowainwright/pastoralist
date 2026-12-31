@@ -7,7 +7,7 @@ import type {
   DependencyTracking,
 } from "../core/dep-tracker";
 
-export type NativeManager = PythonManager | "maven" | "go";
+export type NativeManager = PythonManager | "maven" | "go" | "cargo";
 export type MavenDeclaration = {
   name: string;
   value: string;
@@ -24,7 +24,12 @@ export type GoDeclaration = {
   scope: string;
   ecosystem: "Go";
 };
-export type EcosystemDeclaration = PythonDeclaration | MavenDeclaration | GoDeclaration;
+export type CargoDeclaration = Omit<GoDeclaration, "ecosystem"> & { ecosystem: "Cargo" };
+export type EcosystemDeclaration =
+  | PythonDeclaration
+  | MavenDeclaration
+  | GoDeclaration
+  | CargoDeclaration;
 export type NativeDeclaration = EcosystemDeclaration & {
   manager: NativeManager;
   root?: string;
@@ -38,6 +43,7 @@ export type NativeProject = {
   declarations?: EcosystemDeclaration[];
   manifests?: DependencyManifest[];
   declarationOwners?: ReadonlyMap<string, ReadonlySet<DependencyManifest>>;
+  declarationDependents?: ReadonlyMap<string, Record<string, string>>;
   root?: string;
   sources?: string[];
   input?: string;

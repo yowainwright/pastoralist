@@ -1,0 +1,13 @@
+FROM rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS rust-toolchain
+
+FROM node:26.15.0-bookworm@sha256:b355f0cc26c413eda7a4e04be3d14a992b5aa37ee2a5d772f626f01f77c47255
+
+COPY --from=rust-toolchain /usr/local/cargo /usr/local/cargo
+COPY --from=rust-toolchain /usr/local/rustup /usr/local/rustup
+ENV RUSTUP_HOME=/usr/local/rustup PATH="/usr/local/cargo/bin:${PATH}" NODE_ENV=test IS_DEBUGGING=false
+WORKDIR /app
+COPY dist/ ./pastoralist/
+COPY package.json ./pastoralist/package.json
+COPY tests/e2e/fixtures/rust/ ./fixtures/
+COPY tests/e2e/scripts/test-rust.sh ./test.sh
+ENTRYPOINT ["sh", "/app/test.sh", "/app/fixtures", "node", "/app/pastoralist/index.js"]

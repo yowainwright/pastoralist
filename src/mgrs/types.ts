@@ -7,7 +7,7 @@ import type {
   DependencyTracking,
 } from "../core/dep-tracker";
 
-export type NativeManager = PythonManager | "maven";
+export type NativeManager = PythonManager | "maven" | "go";
 export type MavenDeclaration = {
   name: string;
   value: string;
@@ -16,7 +16,15 @@ export type MavenDeclaration = {
   scope: string;
   ecosystem: "Maven";
 };
-export type EcosystemDeclaration = PythonDeclaration | MavenDeclaration;
+export type GoDeclaration = {
+  name: string;
+  value: string;
+  kind: "override";
+  source: string;
+  scope: string;
+  ecosystem: "Go";
+};
+export type EcosystemDeclaration = PythonDeclaration | MavenDeclaration | GoDeclaration;
 export type NativeDeclaration = EcosystemDeclaration & {
   manager: NativeManager;
   root?: string;

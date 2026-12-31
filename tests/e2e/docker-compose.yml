@@ -36,6 +36,13 @@ services:
       target: maven
     network_mode: none
 
+  e2e-go:
+    profiles: [go]
+    build:
+      context: ../..
+      dockerfile: tests/e2e/Dockerfile.go
+    network_mode: none
+
   e2e-js-mgrs:
     build:
       context: ../..

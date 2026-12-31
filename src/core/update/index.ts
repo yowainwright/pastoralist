@@ -18,6 +18,7 @@ import { mavenDependencyKey } from "../../mgrs/java/maven";
 import { assertNativeTrackingOptions, nativeDeclarationKey } from "../../mgrs/utils";
 import type {
   EcosystemDeclaration,
+  GoDeclaration,
   MavenDeclaration,
   NativeDeclaration,
   NativeProject,
@@ -248,10 +249,23 @@ const buildNativeEntry = (
     const entry = buildMavenEntry(ctx, declaration);
     return entry;
   }
+  if (declaration.ecosystem === "Go") {
+    const entry = buildGoEntry(ctx, declaration);
+    return entry;
+  }
   const { name, value } = declaration;
   const overrides = { [name]: value };
   const built = buildNativeManifests(ctx, overrides, graph, declaration);
   const entry = Object.values(built)[0] ?? {};
+  return entry;
+};
+
+const buildGoEntry = (ctx: UpdateContext, declaration: GoDeclaration): AppendixItem => {
+  const { name, source } = declaration;
+  const project = ctx.config?.name ?? source;
+  const usage = `${name} ${UNKNOWN_DEPENDENCY_LABEL}`;
+  const dependents = { [project]: usage };
+  const entry = buildDeclarationItem(ctx, name, dependents);
   return entry;
 };
 
@@ -262,13 +276,17 @@ const buildMavenEntry = (ctx: UpdateContext, declaration: MavenDeclaration) => {
   const dependencies = ctx.config?.dependencies ?? {};
   const manifests = owners ? Array.from(owners) : [{ name, dependencies }];
   const dependents = mavenDependents(declaration, manifests);
+  const entry = buildDeclarationItem(ctx, declaration.name, dependents);
+  return entry;
+};
+
+const buildDeclarationItem = (
+  ctx: UpdateContext,
+  name: string,
+  dependents: Record<string, string>,
+): AppendixItem => {
   const { addedDate, manualOverrideReasons } = ctx.options;
-  const reason = mergeOverrideReasons(
-    declaration.name,
-    undefined,
-    undefined,
-    manualOverrideReasons,
-  );
+  const reason = mergeOverrideReasons(name, undefined, undefined, manualOverrideReasons);
   const entry = buildAppendixItem(dependents, undefined, reason, {}, addedDate);
   return entry;
 };

@@ -698,7 +698,7 @@ const resolvedVersionConfig = {
   appendix: resolvedVersionAppendix,
 };
 
-["npm", "PyPI", "Maven"].forEach((ecosystem) => {
+["npm", "PyPI", "Maven", "Go"].forEach((ecosystem) => {
   test(`validateConfig - accepts ${ecosystem} appendix ownership in strict mode`, () => {
     const item = { addedDate: "2026-11-16", ecosystem };
     const appendix = { "pkg@1": item };
@@ -709,6 +709,7 @@ const resolvedVersionConfig = {
       "PyPI",
       "Conda",
       "Maven",
+      "Go",
     ]);
   });
 });
@@ -1091,7 +1092,25 @@ test("native provenance accepts Conda and rejects unknown declaration shapes", (
   assert.equal(safeValidateConfig(nativeProvenanceConfig(extra)), undefined);
 });
 
-["npm", "PyPI", "Conda", "Maven"].forEach((ecosystem) => {
+test("native provenance accepts Go overrides and rejects other kinds and ecosystems", () => {
+  const native = {
+    manager: "go",
+    name: "example.com/lib",
+    value: "./fork",
+    kind: "override",
+    source: "go.mod",
+    scope: "v1.2.3",
+    ecosystem: "Go",
+  };
+  const config = nativeProvenanceConfig(native, "Go");
+  assert.deepEqual(validateConfig(config), config);
+  const kind = Object.assign({}, native, { kind: "constraint" });
+  const ecosystem = Object.assign({}, native, { ecosystem: "Maven" });
+  assert.equal(safeValidateConfig(nativeProvenanceConfig(kind, "Go")), undefined);
+  assert.equal(safeValidateConfig(nativeProvenanceConfig(ecosystem, "Go")), undefined);
+});
+
+["npm", "PyPI", "Conda", "Maven", "Go"].forEach((ecosystem) => {
   test(`appendix ecosystem rejects an array containing ${ecosystem}`, () => {
     const values = [ecosystem];
     const item = { ecosystem: values };

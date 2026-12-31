@@ -97,7 +97,7 @@ export interface CveDetail {
 }
 
 export interface AppendixItem {
-  ecosystem?: "npm" | "PyPI" | "Conda" | "Maven";
+  ecosystem?: "npm" | "PyPI" | "Conda" | "Maven" | "Go";
   native?: NativeDeclaration;
   rootDeps?: Array<string>;
   dependents?: Record<string, string>;

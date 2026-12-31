@@ -192,6 +192,15 @@ test_maven_module_tracking() {
   printf '[PASS] binary Maven module tracking\n'
 }
 
+test_go_tracking() {
+  go_executable=$(command -v go)
+  go_dir=$(dirname "$go_executable")
+  fixtures="$ROOT_DIR/tests/e2e/fixtures/go"
+  comparison="$ROOT_DIR/tests/e2e/scripts/test-go.sh"
+  (cd "$temp_dir" && sh "$comparison" "$fixtures" env -i PATH="$go_dir" HOME="$temp_dir" "$isolated_bin")
+  printf '[PASS] binary Go module and workspace tracking with Go on PATH\n'
+}
+
 test_yarn_tracking() {
   yarn_project="$temp_dir/yarn"
   mkdir -p "$yarn_project"
@@ -224,6 +233,7 @@ main() {
   test_native_tracking poetry pyproject.toml 0
   test_native_tracking pipenv Pipfile 0
   test_maven_tracking
+  test_go_tracking
   test_yarn_tracking
 }
 

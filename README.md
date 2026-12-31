@@ -15,17 +15,13 @@
 [socket-badge]: https://badge.socket.dev/npm/package/pastoralist/latest
 [socket-package]: https://socket.dev/npm/package/pastoralist
 
-<a href="./app/public/pastoralist-workflow.svg">
-  <img src="./app/public/pastoralist-workflow.svg" alt="How Pastoralist tracks overrides, checks advisories, and updates the appendix" width="40%" align="right" />
-</a>
+Pastoralist shows why each dependency override exists and which packages still need it.
 
 Pastoralist gives you more control over your project's dependencies by giving you an [override](https://docs.npmjs.com/cli/v11/configuring-npm/package-json/#overrides) appendix.
 
 This appendix is distilled down to a simple object providing you with current and historical context into any dependencies which must be tracked outside of your project's normal install, update, or maintenance flow.
 
 With pastoralist you have easy, even automatic, access to [security](https://jeffry.in/pastoralist/docs/security/) updates, and instant information about patches, or anomaly dependencies; dependencies which could seem randomly pinned, are patched, or do not receive updates.
-
-<br clear="right" />
 
 ---
 

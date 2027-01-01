@@ -65,6 +65,7 @@ run_docker_tests() {
   docker compose build
 
   echo "🧪 Running E2E tests..."
+  docker compose run --rm --build e2e-rust
   docker compose up --abort-on-container-exit e2e-pnpm
   docker compose run --rm e2e-pnpm-yaml
   docker compose run --rm e2e-sveltekit2

@@ -28,6 +28,8 @@ jobs:
   build-binaries:
     name: build ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
+    env:
+      RUSTUP_TOOLCHAIN: "1.100.1"
     strategy:
       fail-fast: false
       matrix:
@@ -62,6 +64,8 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
 
       - run: pnpm install --frozen-lockfile
+      - name: Install Rust for Cargo tests
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
 
       - name: Build and test ScriptC binary
         id: scriptc

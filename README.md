@@ -125,11 +125,7 @@ Pastoralist currently supports overrides for the following package managers.
 | Hatch                      | Environment sources and source inheritance; option overrides remain configuration                      |
 | Maven                      | Managed dependencies and imported BOMs in a selected `pom.xml`, its local parents and declared modules |
 | Go Modules                 | `replace` directives in a selected `go.mod` or `go.work` and its listed modules                        |
-
-With `go` on `PATH`, run `pastoralist --path go.mod` for a module or
-`pastoralist --path go.work` for a workspace. The appendix records the
-replacements with dependency usage marked unknown because tracking reads
-declarations without resolving the module graph.
+| Rust / Cargo               | Effective `[patch]` declarations from the workspace root `Cargo.toml` and Cargo configuration          |
 
 See the [package-manager reference](https://jeffry.in/pastoralist/docs/api-reference/#other-package-managers) for details.
 

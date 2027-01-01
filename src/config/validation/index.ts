@@ -333,6 +333,10 @@ function isAppendixEcosystem(value: unknown): boolean {
 }
 
 const validNativeKind = (value: Record<string, unknown>): boolean => {
+  if (value.manager === "cargo") {
+    const valid = value.kind === "override" && value.ecosystem === "Cargo";
+    return valid;
+  }
   if (value.manager === "go") {
     const valid = value.kind === "override" && value.ecosystem === "Go";
     return valid;

@@ -1,4 +1,5 @@
 import { test, beforeEach, afterEach, type TestContext } from "node:test";
+import { execFileSync } from "node:child_process";
 import { mock } from "../unit/setup";
 import assert from "node:assert/strict";
 import {
@@ -9,6 +10,7 @@ import {
   readFileSync,
   readdirSync,
   symlinkSync,
+  cpSync,
 } from "fs";
 import { dirname, resolve, join } from "path";
 import { action, run } from "../../src/cli/index";
@@ -28,6 +30,7 @@ import { parsePnpmWorkspaceOverrides } from "../../src/core/overrides";
 
 const TEST_DIR = resolve(import.meta.dirname, ".test-e2e-cli");
 const UV_FIXTURE_DIR = resolve(import.meta.dirname, "../e2e/fixtures/uv");
+const CARGO_FIXTURE_DIR = resolve(import.meta.dirname, "../e2e/fixtures/rust");
 const MAVEN_POM = readFileSync(resolve("tests/e2e/fixtures/maven/pom.xml"), "utf8");
 const MAVEN_CHILD = readFileSync(resolve("tests/e2e/fixtures/maven/child/pom.xml"), "utf8");
 const unsupportedBestCase = { enabled: true };
@@ -1110,6 +1113,483 @@ const assertCompactUvAppendix = (content: string) => {
   assert.strictEqual(typeof entry.addedDate, "string");
   assert.strictEqual(entry.ecosystem, "PyPI");
 };
+
+const CARGO_PATCH = `
+[patch.crates-io]
+patch-alias = { package = "pastoralist-cargo-fixture", path = "./config-fork" }
+`;
+
+const createCargoFixture = (t: TestContext) => {
+  const root = join(TEST_DIR, "rust");
+  const home = join(TEST_DIR, "cargo-home");
+  cpSync(CARGO_FIXTURE_DIR, root, { recursive: true });
+  mkdirSync(home);
+  const previous = process.env.CARGO_HOME;
+  process.env.CARGO_HOME = home;
+  t.after(() => {
+    if (previous === undefined) delete process.env.CARGO_HOME;
+    else process.env.CARGO_HOME = previous;
+  });
+  const ledgerPath = join(root, ".pastoralistrc");
+  const lockPath = join(root, "Cargo.lock");
+  const manifestPath = join(root, "Cargo.toml");
+  const fixture = { root, home, ledgerPath, lockPath, manifestPath };
+  return fixture;
+};
+
+const runFixtureCargo = (root: string, ...args: string[]): string => {
+  const env = Object.assign({}, process.env, {
+    CARGO_NET_OFFLINE: "true",
+    RUSTUP_AUTO_INSTALL: "0",
+  });
+  const output = execFileSync("cargo", args, { cwd: root, env, encoding: "utf8", timeout: 15_000 });
+  return output;
+};
+
+const readCargoAppendix = (path: string): Appendix =>
+  JSON.parse(readFileSync(path, "utf8")).appendix;
+
+test("cargo: detects the workspace and saves the resolved config patch", async (t) => {
+  const { root, ledgerPath, lockPath } = createCargoFixture(t);
+  mkdirSync(join(root, ".cargo"));
+  writeFileSync(join(root, ".cargo", "config.toml"), CARGO_PATCH);
+  runFixtureCargo(root, "generate-lockfile", "--offline");
+  const lock = readFileSync(lockPath, "utf8");
+  const result = await runNativeFixture(t, root);
+  assert.equal(result.success, true, result.errors.join("\n"));
+  assert.equal(result.overrideCount, 1);
+  const saved = readCargoAppendix(ledgerPath);
+  const [entry] = Object.values(saved);
+  assert.equal(entry.ecosystem, "Cargo");
+  assert.equal(entry.native?.source, ".cargo/config.toml");
+  const target = { package: "pastoralist-cargo-fixture", path: "./config-fork" };
+  assert.deepEqual(JSON.parse(entry.native!.value), { key: "patch-alias", target });
+  assert.deepEqual(entry.dependents, { app: "pastoralist-cargo-fixture@1.0.0" });
+  assert.equal(readFileSync(lockPath, "utf8"), lock);
+});
+
+const CARGO_PATH = { path: "Cargo.toml" };
+
+test("cargo: preview uses the installed compiler instead of a project override", async (t) => {
+  const { root, ledgerPath, lockPath } = createCargoFixture(t);
+  runFixtureCargo(root, "generate-lockfile", "--offline");
+  const before = readFileSync(lockPath, "utf8");
+  const config = '[build]\nrustc = "./nonexistent-compiler"\n';
+  mkdirSync(join(root, ".cargo"));
+  const configPath = join(root, ".cargo", "config.toml");
+  writeFileSync(configPath, config);
+  const preview = await runNativeFixture(t, root, { dryRun: true });
+  assert.equal(preview.success, true, preview.errors.join("\n"));
+  assert.equal(preview.overrideCount, 1);
+  assert.deepEqual(preview.dependencyDiagnostics, []);
+  assert.equal(existsSync(ledgerPath), false);
+  assert.equal(readFileSync(lockPath, "utf8"), before);
+  assert.equal(readFileSync(configPath, "utf8"), config);
+});
+
+test("cargo: keeps patches with unknown usage when config supplies subprocess environment", async (t) => {
+  const { root, ledgerPath, lockPath } = createCargoFixture(t);
+  runFixtureCargo(root, "generate-lockfile", "--offline");
+  mkdirSync(join(root, ".cargo"));
+  const config = '[env]\nPASTORALIST_CARGO_FIXTURE = "demo"\n';
+  writeFileSync(join(root, ".cargo", "config.toml"), config);
+  const result = await runNativeFixture(t, root, CARGO_PATH);
+  assert.equal(result.success, true, result.errors.join("\n"));
+  assert.deepEqual(result.dependencyDiagnostics, [
+    { lockfile: lockPath, reason: "unverified-lockfile" },
+  ]);
+  const [entry] = Object.values(readCargoAppendix(ledgerPath));
+  assert.match(entry.dependents?.["Cargo.toml"] ?? "", /usage unknown/);
+});
+
+test("cargo: rejects a path-based Rustup toolchain before invoking Cargo", async (t) => {
+  const { root, ledgerPath } = createCargoFixture(t);
+  const config = '[toolchain]\npath = "/nonexistent-pastoralist-toolchain"\n';
+  const file = join(root, "rust-toolchain.toml");
+  writeFileSync(file, config);
+  const result = await runNativeFixture(t, root, CARGO_PATH);
+  assert.equal(result.success, false);
+  assert.match(result.errors.join("\n"), /path-based Rustup toolchain/);
+  assert.equal(existsSync(ledgerPath), false);
+  assert.equal(readFileSync(file, "utf8"), config);
+});
+
+test("cargo: a mixed npm project requires an explicit appendixSource for a save", async (t) => {
+  const { root, ledgerPath, manifestPath } = createCargoFixture(t);
+  const npm = join(root, "package.json");
+  const contents = JSON.stringify(singleOverrideManifest);
+  writeFileSync(npm, contents);
+  const manifest = readFileSync(manifestPath, "utf8");
+  const previewOptions = Object.assign({}, CARGO_PATH, { dryRun: true });
+  const preview = await runNativeFixture(t, root, previewOptions);
+  assert.equal(preview.success, true, preview.errors.join("\n"));
+  assert.equal(preview.overrideCount, 1);
+  const rejected = await runNativeFixture(t, root, CARGO_PATH);
+  assert.equal(rejected.success, false);
+  assert.match(rejected.errors.join("\n"), /appendixSource/);
+  assert.equal(existsSync(ledgerPath), false);
+  assert.equal(readFileSync(npm, "utf8"), contents);
+  assert.equal(readFileSync(manifestPath, "utf8"), manifest);
+  const defaultRun = await runNativeFixture(t, root);
+  assert.equal(defaultRun.success, true, defaultRun.errors.join("\n"));
+  assert.equal(defaultRun.nativeDeclarations?.length ?? 0, 0);
+});
+
+test("cargo: an explicit shared appendix keeps Python entries", async (t) => {
+  const { root, ledgerPath } = createCargoFixture(t);
+  cpSync(UV_FIXTURE_DIR, root, { recursive: true });
+  const rejected = await runNativeFixture(t, root, CARGO_PATH);
+  assert.equal(rejected.success, false);
+  assert.match(rejected.errors.join("\n"), /appendixSource/);
+  const settings = '{"appendixSource":"ledger.json"}\n';
+  writeFileSync(ledgerPath, settings);
+  const python = await runNativeFixture(t, root);
+  assert.equal(python.success, true, python.errors.join("\n"));
+  const target = join(root, "ledger.json");
+  const before = readCargoAppendix(target);
+  const cargo = await runNativeFixture(t, root, CARGO_PATH);
+  assert.equal(cargo.success, true, cargo.errors.join("\n"));
+  const after = readCargoAppendix(target);
+  assert.ok(Object.values(after).some((entry) => entry.ecosystem === "Cargo"));
+  Object.entries(before).forEach(([key, entry]) => assert.deepEqual(after[key], entry));
+  assert.equal(readFileSync(ledgerPath, "utf8"), settings);
+});
+
+test("cargo: leaves the lockfile absent when saving a patch with unknown usage", async (t) => {
+  const { root, ledgerPath, lockPath } = createCargoFixture(t);
+  const result = await runNativeFixture(t, root);
+  assert.equal(result.success, true, result.errors.join("\n"));
+  assert.deepEqual(result.dependencyDiagnostics, [
+    { lockfile: lockPath, reason: "missing-lockfile" },
+  ]);
+  const saved = readCargoAppendix(ledgerPath);
+  const [entry] = Object.values(saved);
+  assert.equal(entry.native?.source, "Cargo.toml");
+  assert.match(entry.dependents?.["Cargo.toml"] ?? "", /usage unknown/);
+  assert.equal(existsSync(lockPath), false);
+});
+
+const addSecondCargoPatch = (root: string, manifestPath: string): void => {
+  const secondFork = join(root, "config-fork", "Cargo.toml");
+  const second = readFileSync(secondFork, "utf8").replace('"1.0.0"', '"2.0.0"');
+  writeFileSync(secondFork, second);
+  const alias = 'patch-v2 = { path = "./config-fork", package = "pastoralist-cargo-fixture" }\n';
+  writeFileSync(manifestPath, readFileSync(manifestPath, "utf8") + alias);
+};
+
+test("cargo: distinguishes used and unused aliases of the same crate", async (t) => {
+  const { root, ledgerPath, manifestPath } = createCargoFixture(t);
+  addSecondCargoPatch(root, manifestPath);
+  runFixtureCargo(root, "generate-lockfile", "--offline");
+  const result = await runNativeFixture(t, root);
+  assert.equal(result.success, true, result.errors.join("\n"));
+  assert.equal(result.overrideCount, 2);
+  assert.equal(result.unusedOverrideCount, 1);
+  const saved = readCargoAppendix(ledgerPath);
+  const entries = Object.values(saved).map((entry) => {
+    const { key } = JSON.parse(entry.native!.value);
+    const alias = [key, entry] as const;
+    return alias;
+  });
+  const byAlias = new Map(entries);
+  const used = byAlias.get("patch-alias");
+  const unused = byAlias.get("patch-v2");
+  assert.deepEqual(used?.dependents, { app: "pastoralist-cargo-fixture@1.0.0" });
+  assert.deepEqual(unused?.dependents, { app: "pastoralist-cargo-fixture (unused override)" });
+});
+
+test("cargo: a direct path dependency does not prove the registry patch was used", async (t) => {
+  const { root, ledgerPath } = createCargoFixture(t);
+  const member = join(root, "app", "Cargo.toml");
+  const manifest = readFileSync(member, "utf8").replace('"=1.0.0"', '{ path = "../fork" }');
+  writeFileSync(member, manifest);
+  runFixtureCargo(root, "generate-lockfile", "--offline");
+  const result = await runNativeFixture(t, root);
+  assert.equal(result.success, true, result.errors.join("\n"));
+  assert.equal(result.unusedOverrideCount, 1);
+  const saved = readCargoAppendix(ledgerPath);
+  const [entry] = Object.values(saved);
+  assert.deepEqual(entry.dependents, { app: "pastoralist-cargo-fixture (unused override)" });
+});
+
+test("cargo: detects usage when the replacement names its library target explicitly", async (t) => {
+  const { root, ledgerPath } = createCargoFixture(t);
+  const fork = join(root, "fork", "Cargo.toml");
+  const manifest = readFileSync(fork, "utf8") + '\n[lib]\nname = "fork_library"\n';
+  writeFileSync(fork, manifest);
+  runFixtureCargo(root, "generate-lockfile", "--offline");
+  const result = await runNativeFixture(t, root);
+  assert.equal(result.success, true, result.errors.join("\n"));
+  const [entry] = Object.values(readCargoAppendix(ledgerPath));
+  assert.deepEqual(entry.dependents, { app: "pastoralist-cargo-fixture@1.0.0" });
+});
+
+const writeCargoConfigLayers = (root: string, home: string): void => {
+  const parentConfig = join(TEST_DIR, ".cargo");
+  const localConfig = join(root, ".cargo");
+  mkdirSync(parentConfig);
+  mkdirSync(localConfig);
+  const table = "[patch.crates-io.patch-alias]\n";
+  writeFileSync(join(home, "config.toml"), `${table}package = "pastoralist-cargo-fixture"\n`);
+  writeFileSync(join(parentConfig, "config.toml"), `${table}version = "=1.0.0"\n`);
+  writeFileSync(join(localConfig, "config"), 'include = ["patches.toml"]\n');
+  writeFileSync(join(localConfig, "config.toml"), `${table}path = "./fork"\n`);
+  writeFileSync(join(localConfig, "patches.toml"), `${table}path = "./config-fork"\n`);
+};
+
+test("cargo: merges patch fields from Cargo home, ancestor configs and includes", async (t) => {
+  const { root, home, ledgerPath } = createCargoFixture(t);
+  writeCargoConfigLayers(root, home);
+  runFixtureCargo(root, "generate-lockfile", "--offline");
+  const result = await runNativeFixture(t, root);
+  assert.equal(result.success, true, result.errors.join("\n"));
+  assert.equal(result.overrideCount, 1);
+  const saved = readCargoAppendix(ledgerPath);
+  const [entry] = Object.values(saved);
+  assert.equal(entry.native?.source, ".cargo/patches.toml");
+  const target = { package: "pastoralist-cargo-fixture", path: "./config-fork", version: "=1.0.0" };
+  assert.deepEqual(JSON.parse(entry.native!.value), { key: "patch-alias", target });
+  assert.deepEqual(entry.dependents, { app: "pastoralist-cargo-fixture@1.0.0" });
+});
+
+test("cargo: equivalent registry URLs shadow the manifest patch", async (t) => {
+  const { root, ledgerPath } = createCargoFixture(t);
+  const scope = "https://github.com/rust-lang/crates.io-index";
+  const contents = CARGO_PATCH.replace("[patch.crates-io]", `[patch."${scope}"]`);
+  mkdirSync(join(root, ".cargo"));
+  writeFileSync(join(root, ".cargo", "config.toml"), contents);
+  runFixtureCargo(root, "generate-lockfile", "--offline");
+  const result = await runNativeFixture(t, root);
+  assert.equal(result.success, true, result.errors.join("\n"));
+  assert.equal(result.overrideCount, 1);
+  const [entry] = Object.values(readCargoAppendix(ledgerPath));
+  assert.equal(entry.native?.scope, scope);
+  assert.equal(entry.native?.source, ".cargo/config.toml");
+  assert.deepEqual(entry.dependents, { app: "pastoralist-cargo-fixture@1.0.0" });
+});
+
+test("cargo: matches a named registry patch to the resolved crate", async (t) => {
+  const { root, ledgerPath, manifestPath } = createCargoFixture(t);
+  const config = '[registries.alternate]\nindex = "sparse+https://example.invalid/index/"\n';
+  mkdirSync(join(root, ".cargo"));
+  writeFileSync(join(root, ".cargo", "config.toml"), config);
+  const manifest = readFileSync(manifestPath, "utf8").replace("crates-io", "alternate");
+  writeFileSync(manifestPath, manifest);
+  const member = join(root, "app", "Cargo.toml");
+  const dependency = '{ version = "=1.0.0", registry = "alternate" }';
+  writeFileSync(member, readFileSync(member, "utf8").replace('"=1.0.0"', dependency));
+  runFixtureCargo(root, "generate-lockfile", "--offline");
+  const result = await runNativeFixture(t, root);
+  assert.equal(result.success, true, result.errors.join("\n"));
+  const [entry] = Object.values(readCargoAppendix(ledgerPath));
+  assert.equal(entry.native?.scope, "alternate");
+  assert.deepEqual(entry.dependents, { app: "pastoralist-cargo-fixture@1.0.0" });
+});
+
+const writeCargoVendoredRegistry = (root: string): void => {
+  const vendor = join(root, "vendor", "pastoralist-cargo-fixture");
+  cpSync(join(root, "fork"), vendor, { recursive: true });
+  writeFileSync(join(vendor, ".cargo-checksum.json"), '{"files":{},"package":null}');
+  mkdirSync(join(root, ".cargo"));
+  const config = `
+[registries.alternate]
+index = "sparse+https://example.invalid/index/"
+[source.alternate]
+registry = "sparse+https://example.invalid/index/"
+replace-with = "vendored"
+[source.vendored]
+directory = "vendor"
+`;
+  writeFileSync(join(root, ".cargo", "config.toml"), config);
+};
+
+test("cargo: verifies a patch to an alternate registry from a locked vendored crate", async (t) => {
+  const { root, manifestPath, ledgerPath } = createCargoFixture(t);
+  writeCargoVendoredRegistry(root);
+  const contents = readFileSync(manifestPath, "utf8");
+  const registry = 'registry = "alternate", version = "=1.0.0"';
+  writeFileSync(manifestPath, contents.replace('path = "./fork"', registry));
+  runFixtureCargo(root, "generate-lockfile", "--offline");
+  await saveCargoFixture(t, root);
+  const [entry] = Object.values(readCargoAppendix(ledgerPath));
+  assert.deepEqual(entry.dependents, { app: "pastoralist-cargo-fixture@1.0.0" });
+});
+
+test("cargo: verifies usage from Cargo's configured lockfile path", async (t) => {
+  const { root, lockPath, ledgerPath } = createCargoFixture(t);
+  const config = '[resolver]\nlockfile-path = "resolution/Cargo.lock"\n';
+  mkdirSync(join(root, ".cargo"));
+  mkdirSync(join(root, "resolution"));
+  writeFileSync(join(root, ".cargo", "config.toml"), config);
+  runFixtureCargo(root, "generate-lockfile", "--offline");
+  const custom = join(root, "resolution", "Cargo.lock");
+  const lock = readFileSync(custom, "utf8");
+  await saveCargoFixture(t, root);
+  const [entry] = Object.values(readCargoAppendix(ledgerPath));
+  assert.deepEqual(entry.dependents, { app: "pastoralist-cargo-fixture@1.0.0" });
+  assert.equal(existsSync(lockPath), false);
+  assert.equal(readFileSync(custom, "utf8"), lock);
+});
+
+test("cargo: selecting a workspace member preserves the workspace appendix", async (t) => {
+  const { root, ledgerPath } = createCargoFixture(t);
+  const member = join(root, "app", "Cargo.toml");
+  const declaration = CARGO_PATCH.replace("./config-fork", "../config-fork");
+  writeFileSync(member, readFileSync(member, "utf8") + declaration);
+  const result = await runNativeFixture(t, root);
+  assert.equal(result.success, true, result.errors.join("\n"));
+  assert.equal(result.overrideCount, 1);
+  const bytes = readFileSync(ledgerPath, "utf8");
+  const selected = await runNativeFixture(t, root, { path: "app/Cargo.toml" });
+  assert.equal(selected.success, false);
+  assert.match(selected.errors.join("\n"), /Select the workspace Cargo.toml/);
+  assert.equal(readFileSync(ledgerPath, "utf8"), bytes);
+  assert.equal(existsSync(join(root, "app", ".pastoralistrc")), false);
+});
+
+test("cargo: a crate without patch declarations produces no appendix", async (t) => {
+  const fixture = createCargoFixture(t);
+  const root = join(TEST_DIR, "standalone");
+  cpSync(join(fixture.root, "fork"), root, { recursive: true });
+  const result = await runNativeFixture(t, root);
+  assert.equal(result.success, true, result.errors.join("\n"));
+  assert.equal(result.overrideCount, 0);
+  assert.equal(existsSync(join(root, ".pastoralistrc")), false);
+  assert.equal(existsSync(join(root, "Cargo.lock")), false);
+});
+
+test("cargo: stale lock evidence keeps declarations with unknown usage", async (t) => {
+  const { root, ledgerPath, lockPath } = createCargoFixture(t);
+  runFixtureCargo(root, "generate-lockfile", "--offline");
+  const lock = readFileSync(lockPath, "utf8");
+  const fork = join(root, "fork", "Cargo.toml");
+  const changed = readFileSync(fork, "utf8").replace('"1.0.0"', '"2.0.0"');
+  writeFileSync(fork, changed);
+  const result = await runNativeFixture(t, root);
+  assert.equal(result.success, true, result.errors.join("\n"));
+  assert.deepEqual(result.dependencyDiagnostics, [
+    { lockfile: lockPath, reason: "unverified-lockfile" },
+  ]);
+  const [entry] = Object.values(readCargoAppendix(ledgerPath));
+  assert.match(entry.dependents?.["Cargo.toml"] ?? "", /usage unknown/);
+  assert.equal(readFileSync(lockPath, "utf8"), lock);
+});
+
+test("cargo: an out-of-root manifest symlink is rejected before writing", async (t) => {
+  const { root, ledgerPath } = createCargoFixture(t);
+  const subproject = join(root, "subproject");
+  mkdirSync(subproject);
+  const outside = join(root, "Cargo.toml");
+  symlinkSync(outside, join(subproject, "Cargo.toml"), "file");
+  const result = await runNativeFixture(t, subproject, CARGO_PATH);
+  assert.equal(result.success, false);
+  assert.match(result.errors.join("\n"), /outside the project root/);
+  assert.equal(existsSync(ledgerPath), false);
+  assert.equal(existsSync(join(subproject, ".pastoralistrc")), false);
+});
+
+test("cargo: a quoted Git source and reordered target retain the same appendix entry", async (t) => {
+  const { root, ledgerPath, manifestPath } = createCargoFixture(t);
+  const scope = "https://example.invalid/upstream";
+  const git = "https://example.invalid/fork";
+  const workspace = readFileSync(manifestPath, "utf8").split("[patch.", 1)[0];
+  const existing = `[patch."${scope}"]\ndemo = { git = "${git}", branch = "fix" }\n`;
+  writeFileSync(manifestPath, workspace + existing);
+  const first = await runNativeFixture(t, root, CARGO_PATH);
+  assert.equal(first.success, true, first.errors.join("\n"));
+  const [entry] = Object.values(readCargoAppendix(ledgerPath));
+  assert.equal(entry.native?.scope, scope);
+  const target = { branch: "fix", git };
+  assert.deepEqual(JSON.parse(entry.native!.value), { key: "demo", target });
+  const before = readFileSync(ledgerPath, "utf8");
+  const reordered = `[patch."${scope}"]\ndemo = { branch = "fix", git = "${git}" }\n`;
+  writeFileSync(manifestPath, workspace + reordered);
+  const repeat = await runNativeFixture(t, root, CARGO_PATH);
+  assert.equal(repeat.updated, false);
+  assert.equal(readFileSync(ledgerPath, "utf8"), before);
+});
+
+const saveCargoFixture = async (t: TestContext, root: string) => {
+  const result = await runNativeFixture(t, root, CARGO_PATH);
+  assert.equal(result.success, true, result.errors.join("\n"));
+  return result;
+};
+
+test("cargo: refresh retires a deleted patch and preserves the other patch's reason", async (t) => {
+  const { root, ledgerPath, manifestPath } = createCargoFixture(t);
+  const original = readFileSync(manifestPath, "utf8");
+  addSecondCargoPatch(root, manifestPath);
+  const first = await saveCargoFixture(t, root);
+  assert.equal(first.overrideCount, 2);
+  const appendix = readCargoAppendix(ledgerPath);
+  const [keeper] = Object.keys(appendix);
+  appendix[keeper].ledger!.reason = "Keep the fork until upstream ships the fix";
+  writeFileSync(ledgerPath, JSON.stringify({ appendix }));
+  await saveCargoFixture(t, root);
+  const before = readFileSync(ledgerPath, "utf8");
+  assert.equal((await saveCargoFixture(t, root)).updated, false);
+  assert.equal(readFileSync(ledgerPath, "utf8"), before);
+  writeFileSync(manifestPath, original);
+  await saveCargoFixture(t, root);
+  const refreshed = readCargoAppendix(ledgerPath);
+  assert.deepEqual(Object.keys(refreshed), [keeper]);
+  assert.equal(refreshed[keeper].ledger?.reason, appendix[keeper].ledger?.reason);
+});
+
+for (const invalid of ["[invalid", "[patch]\ncrates-io = false\n"]) {
+  test(`cargo: rejects malformed input ${invalid.trim()} with an existing appendix`, async (t) => {
+    const { root, ledgerPath, manifestPath } = createCargoFixture(t);
+    await saveCargoFixture(t, root);
+    const before = readFileSync(ledgerPath, "utf8");
+    writeFileSync(manifestPath, invalid);
+    const result = await runNativeFixture(t, root, CARGO_PATH);
+    assert.equal(result.success, false);
+    assert.equal(readFileSync(ledgerPath, "utf8"), before);
+    assert.equal(readFileSync(manifestPath, "utf8"), invalid);
+  });
+}
+
+test("cargo: a missing Cargo executable leaves the appendix untouched", async (t) => {
+  const { root, ledgerPath } = createCargoFixture(t);
+  await saveCargoFixture(t, root);
+  const before = readFileSync(ledgerPath, "utf8");
+  const path = process.env.PATH;
+  t.after(() => {
+    if (path === undefined) delete process.env.PATH;
+    else process.env.PATH = path;
+  });
+  process.env.PATH = TEST_DIR;
+  const result = await runNativeFixture(t, root, CARGO_PATH);
+  assert.equal(result.success, false);
+  assert.match(result.errors.join("\n"), /requires the cargo executable on PATH/);
+  assert.equal(readFileSync(ledgerPath, "utf8"), before);
+});
+
+for (const operation of unsupportedTrackingOperations) {
+  const feature = Object.keys(operation)[0];
+  test(`cargo: ${feature} rejects writes`, async (t) => {
+    const { root, ledgerPath } = createCargoFixture(t);
+    const options = Object.assign({}, CARGO_PATH, operation);
+    const result = await runNativeFixture(t, root, options);
+    assert.equal(result.success, false);
+    assert.match(result.errors.join("\n"), /cargo supports override tracking only/);
+    assert.equal(existsSync(ledgerPath), false);
+  });
+}
+
+for (const source of ["Cargo.lock", ".cargo/config.toml"]) {
+  const label = `cargo: refuses to use ${source} as the appendix`;
+  test(label, async (t) => {
+    const { root, ledgerPath } = createCargoFixture(t);
+    const settings = JSON.stringify({ appendixSource: source });
+    writeFileSync(ledgerPath, settings);
+    const result = await runNativeFixture(t, root);
+    assert.equal(result.success, false);
+    assert.match(result.errors.join("\n"), /Appendix source must be a JSON config file/);
+    assert.equal(readFileSync(ledgerPath, "utf8"), settings);
+    assert.equal(existsSync(join(root, source)), false);
+  });
+}
 
 const GO_MODULE = "module example.com/app\n\ngo 1.26.0\n\nrequire example.com/lib v1.2.3\n";
 const GO_LOCAL_REPLACE = "replace example.com/lib v1.2.3 => ./fork\n";

@@ -1,0 +1,7 @@
+[workspace]
+members = ["app"]
+exclude = ["fork", "config-fork"]
+resolver = "2"
+
+[patch.crates-io]
+patch-alias = { package = "pastoralist-cargo-fixture", path = "./fork" }

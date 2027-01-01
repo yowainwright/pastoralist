@@ -27,6 +27,14 @@ export const isString = (value: unknown): value is string => {
   return isStringValue;
 };
 
+export const redactUrlCredentials = (url: URL): string => {
+  url.username = "";
+  url.password = "";
+  url.search = "";
+  const sanitized = url.toString();
+  return sanitized;
+};
+
 export const getStringField = (value: unknown, field: string): string | undefined => {
   if (!isRecord(value)) return undefined;
   const fieldValue = value[field];

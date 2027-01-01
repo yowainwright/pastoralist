@@ -14,6 +14,7 @@ import type {
   WriteResultContext,
 } from "../../types";
 import { logger } from "../../observability";
+import { migrateCargoAppendix } from "../../mgrs/cargo/config";
 import { mavenDependencyKey } from "../../mgrs/java/maven";
 import { assertNativeTrackingOptions, nativeDeclarationKey } from "../../mgrs/utils";
 import type {
@@ -220,8 +221,11 @@ const stepExtractExistingAppendix = (ctx: UpdateContext): UpdateContext => {
   const isMissingRequiredData = !config || !overrides;
   if (isMissingRequiredData) return ctx;
 
-  const existingAppendix = normalizeAppendix(config.pastoralist?.appendix || {});
-
+  const normalized = normalizeAppendix(config.pastoralist?.appendix || {});
+  const isCargo = ctx.options.nativeProject?.manager === "cargo";
+  const existingAppendix = isCargo
+    ? migrateCargoAppendix(normalized, nativeProjectIdentity(ctx))
+    : normalized;
   const result = Object.assign({}, ctx, { existingAppendix });
   return result;
 };

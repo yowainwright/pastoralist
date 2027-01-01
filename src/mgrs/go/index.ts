@@ -121,6 +121,16 @@ const memberPath = (member: unknown, directory: string, boundary: string): strin
   return path;
 };
 
+const assertUniqueWorkspaceModules = (modules: { name: string; source: string }[]): void => {
+  const sources = new Map<string, string>();
+  for (const { name, source } of modules) {
+    const previous = sources.get(name);
+    if (previous)
+      throw new Error(`Duplicate Go workspace module ${name} in ${previous} and ${source}`);
+    sources.set(name, source);
+  }
+};
+
 const readWorkspaceMembers = (value: unknown, file: string, boundary: string): Replacement[] => {
   const valid = Array.isArray(value) || value === null;
   if (!valid) throw invalidGoOutput(file);
@@ -130,11 +140,14 @@ const readWorkspaceMembers = (value: unknown, file: string, boundary: string): R
   const members = new Set(files);
   const duplicate = members.size !== files.length;
   if (duplicate) throw new Error(`Duplicate Go workspace member in ${file}`);
-  const entries = files.flatMap((path) => {
+  const modules = files.map((path) => {
     const source = relative(directory, path).split(sep).join("/");
-    const { entries: declared } = readModule(path, source);
-    return declared;
+    const { name, entries } = readModule(path, source);
+    const member = { name, entries, source };
+    return member;
   });
+  assertUniqueWorkspaceModules(modules);
+  const entries = modules.flatMap((member) => member.entries);
   return entries;
 };
 
@@ -183,12 +196,15 @@ const readWorkspace = (file: string, boundary: string) => {
 const goNativeProject = (root: string, input: string, entries: Replacement[]): NativeProject => {
   const declarations = entries.map(({ declaration }) => declaration);
   const tracking = {};
+  const capability =
+    "Go dependency usage unknown. Tracking reads replace directives from the selected manifests.";
   const nativeProject: NativeProject = {
     manager: "go",
     root,
     input,
     declarations,
     tracking,
+    capability,
     packageCount: 0,
   };
   return nativeProject;

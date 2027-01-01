@@ -1515,6 +1515,110 @@ const saveCargoFixture = async (t: TestContext, root: string) => {
   return result;
 };
 
+const CARGO_PATCH_CREDENTIALS = /scope-(user|secret)|fork-(user|secret)|query-secret/;
+
+const writeCredentialedCargoPatch = (manifestPath: string) => {
+  const scope = "https://example.invalid/upstream";
+  const git = "https://example.invalid/fork";
+  const privateScope = scope.replace("://", "://scope-user:scope-secret@");
+  const privateGit = git.replace("://", "://fork-user:fork-secret@") + "?token=query-secret";
+  const workspace = readFileSync(manifestPath, "utf8").split("[patch.", 1)[0];
+  const manifest = `${workspace}[patch."${privateScope}"]\ndemo = { git = "${privateGit}", branch = "fix" }\n`;
+  writeFileSync(manifestPath, manifest);
+  const target = { branch: "fix", git };
+  const value = { key: "demo", target };
+  const fixture = { manifest, scope, value, privateScope, privateGit };
+  return fixture;
+};
+
+test("cargo: redacts patch URL credentials from previews and saved appendices", async (t) => {
+  const { root, manifestPath, ledgerPath } = createCargoFixture(t);
+  const { manifest, scope, value } = writeCredentialedCargoPatch(manifestPath);
+  const previewOptions = Object.assign({}, CARGO_PATH, { dryRun: true });
+  const preview = await runNativeFixture(t, root, previewOptions);
+  assert.equal(preview.success, true, preview.errors.join("\n"));
+  assert.doesNotMatch(JSON.stringify(preview), CARGO_PATCH_CREDENTIALS);
+  assert.equal(existsSync(ledgerPath), false);
+  await saveCargoFixture(t, root);
+  const saved = readFileSync(ledgerPath, "utf8");
+  assert.doesNotMatch(saved, CARGO_PATCH_CREDENTIALS);
+  const [entry] = Object.values(readCargoAppendix(ledgerPath));
+  assert.equal(entry.native?.scope, scope);
+  assert.deepEqual(JSON.parse(entry.native!.value), value);
+  assert.equal((await saveCargoFixture(t, root)).updated, false);
+  assert.equal(readFileSync(ledgerPath, "utf8"), saved);
+  assert.equal(readFileSync(manifestPath, "utf8"), manifest);
+});
+
+const CARGO_LEGACY_LEDGER = {
+  addedDate: "2026-01-01T00:00:00.000Z",
+  reason: "Keep the fix until it lands upstream",
+  keep: true,
+};
+
+const cargoAppendixKey = (native: NonNullable<Appendix[string]["native"]>) => {
+  const { manager, ecosystem, kind, source, scope, name, value } = native;
+  const key = JSON.stringify([manager, ecosystem, kind, source, scope, name, value]);
+  return key;
+};
+
+const seedCargoLegacyAppendix = async (t: TestContext, hasRedactedEntry: boolean) => {
+  const { root, manifestPath, ledgerPath } = createCargoFixture(t);
+  const { value, privateScope, privateGit } = writeCredentialedCargoPatch(manifestPath);
+  const pristine = await saveCargoFixture(t, root);
+  const [{ key: redactedKey }] = pristine.nativeDeclarations!;
+  const current = readCargoAppendix(ledgerPath);
+  const target = Object.assign({}, value.target, { git: privateGit });
+  const { key } = value;
+  const legacyValue = JSON.stringify({ key, target });
+  const item = current[redactedKey];
+  const native = Object.assign({}, item.native!, { scope: privateScope, value: legacyValue });
+  const legacy = Object.assign({}, item, { native, ledger: CARGO_LEGACY_LEDGER });
+  const oldKey = cargoAppendixKey(native);
+  const unrelated = { ledger: CARGO_LEGACY_LEDGER };
+  const otherEntries = hasRedactedEntry ? current : {};
+  const appendix = Object.assign({ [oldKey]: legacy, "other@1.0.0": unrelated }, otherEntries);
+  writeFileSync(ledgerPath, JSON.stringify({ appendix }));
+  const fixture = { root, manifestPath, ledgerPath, redactedKey, unrelated };
+  return fixture;
+};
+
+for (const hasRedactedEntry of [false, true]) {
+  test(`cargo: migrates a credentialed ledger with existing redacted entry=${hasRedactedEntry}`, async (t) => {
+    const fixture = await seedCargoLegacyAppendix(t, hasRedactedEntry);
+    const { root, ledgerPath, redactedKey, unrelated } = fixture;
+    const before = readFileSync(ledgerPath, "utf8");
+    const previewOptions = Object.assign({}, CARGO_PATH, { dryRun: true });
+    const preview = await runNativeFixture(t, root, previewOptions);
+    assert.equal(preview.success, true, preview.errors.join("\n"));
+    assert.equal(readFileSync(ledgerPath, "utf8"), before);
+    const migrated = await saveCargoFixture(t, root);
+    assert.equal(migrated.updated, true);
+    const saved = readFileSync(ledgerPath, "utf8");
+    assert.doesNotMatch(saved, CARGO_PATCH_CREDENTIALS);
+    const appendix = readCargoAppendix(ledgerPath);
+    assert.equal(Object.keys(appendix).length, 2);
+    assert.deepEqual(appendix[redactedKey].ledger, CARGO_LEGACY_LEDGER);
+    assert.deepEqual(appendix["other@1.0.0"], unrelated);
+    assert.equal((await saveCargoFixture(t, root)).updated, false);
+    assert.equal(readFileSync(ledgerPath, "utf8"), saved);
+  });
+}
+
+test("cargo: redacts a kept ledger after the patch is removed", async (t) => {
+  const fixture = await seedCargoLegacyAppendix(t, false);
+  const { root, manifestPath, ledgerPath, redactedKey } = fixture;
+  const workspace = readFileSync(manifestPath, "utf8").split("[patch.", 1)[0];
+  writeFileSync(manifestPath, workspace);
+  const migrated = await saveCargoFixture(t, root);
+  assert.equal(migrated.overrideCount, 0);
+  const saved = readFileSync(ledgerPath, "utf8");
+  assert.doesNotMatch(saved, CARGO_PATCH_CREDENTIALS);
+  assert.deepEqual(readCargoAppendix(ledgerPath)[redactedKey].ledger, CARGO_LEGACY_LEDGER);
+  assert.equal((await saveCargoFixture(t, root)).updated, false);
+  assert.equal(readFileSync(ledgerPath, "utf8"), saved);
+});
+
 test("cargo: refresh retires a deleted patch and preserves the other patch's reason", async (t) => {
   const { root, ledgerPath, manifestPath } = createCargoFixture(t);
   const original = readFileSync(manifestPath, "utf8");
@@ -1664,6 +1768,16 @@ test("go: a require directive produces no override or appendix", async (t) => {
   assert.equal(existsSync(join(TEST_DIR, ".pastoralistrc")), false);
 });
 
+test("go: a preview reports that dependency usage is unknown", async (t) => {
+  writeFileSync(join(TEST_DIR, "go.mod"), GO_MODULE + GO_LOCAL_REPLACE);
+  const preview = await runNativeFixture(t, TEST_DIR, GO_PREVIEW);
+  assert.equal(preview.success, true, preview.errors.join("\n"));
+  assert.equal(preview.overrideCount, 1);
+  assert.equal(preview.nativeCapability?.manager, "go");
+  assert.match(preview.nativeCapability?.message ?? "", /dependency usage unknown/i);
+  assert.equal(existsSync(join(TEST_DIR, ".pastoralistrc")), false);
+});
+
 test("go: a malformed manifest preserves the saved appendix", async (t) => {
   const file = join(TEST_DIR, "go.mod");
   const target = join(TEST_DIR, ".pastoralistrc");
@@ -1744,6 +1858,16 @@ const GO_WORK_EXACT_REPLACE = "replace example.com/lib v1.2.3 => ./workspace-for
 const GO_MEMBER_REPLACE = "replace example.com/lib v1.2.3 => ../module-fork\n";
 const GO_SHARED_REPLACE = "replace example.com/lib => ../shared\n";
 const GO_WORK_KEY = '["go","Go","override","go.work","","example.com/lib","./workspace-fork"]';
+
+test("go: a preview without a manifest points to the Go path options", async (t) => {
+  writeFileSync(join(TEST_DIR, "go.work"), GO_WORK);
+  const result = await runNativeFixture(t, TEST_DIR, { dryRun: true });
+  assert.equal(result.success, false);
+  const message = result.errors.join("\n");
+  assert.match(message, /--path go\.work/);
+  assert.match(message, /--path go\.mod/);
+  assert.equal(existsSync(join(TEST_DIR, ".pastoralistrc")), false);
+});
 
 const writeGoMember = (name: string, manifest: string) => {
   const path = join(TEST_DIR, name, "go.mod");
@@ -1866,6 +1990,24 @@ test("go: duplicate workspace member paths preserve the saved appendix", async (
   assert.equal(result.success, false);
   assert.match(result.errors.join("\n"), /duplicate Go workspace member/i);
   assert.equal(readFileSync(target, "utf8"), saved);
+});
+
+test("go: duplicate workspace module names preserve the saved appendix", async (t) => {
+  writeGoMember("app", GO_MODULE);
+  writeGoMember("other", GO_MODULE);
+  const work = join(TEST_DIR, "go.work");
+  const target = join(TEST_DIR, ".pastoralistrc");
+  const manifest = GO_WORK + GO_WORK_REPLACE;
+  writeFileSync(work, manifest);
+  await saveGoFixture(t, TEST_DIR, GO_WORK_PATH);
+  const saved = readFileSync(target, "utf8");
+  const duplicate = manifest + "use ./other\n";
+  writeFileSync(work, duplicate);
+  const result = await runNativeFixture(t, TEST_DIR, GO_WORK_PATH);
+  assert.equal(result.success, false);
+  assert.match(result.errors.join("\n"), /duplicate Go workspace module example\.com\/app/i);
+  assert.equal(readFileSync(target, "utf8"), saved);
+  assert.equal(readFileSync(work, "utf8"), duplicate);
 });
 
 rejectedGoMembers.forEach(({ name, error }) => {

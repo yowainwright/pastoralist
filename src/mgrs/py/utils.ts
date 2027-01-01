@@ -3,7 +3,7 @@ import { dirname, relative, resolve, sep, win32 } from "node:path";
 import { homedir } from "node:os";
 import { parse, TomlError } from "smol-toml";
 import { sync } from "../../utils/glob";
-import { isRecord } from "../../utils";
+import { isRecord, redactUrlCredentials } from "../../utils";
 import type { PythonDeclaration, PythonManager, PythonProject } from "./types";
 
 export {
@@ -200,10 +200,7 @@ const sanitizePythonUrl = (source: string): string => {
     return sanitized;
   }
   const url = new URL(source);
-  url.username = "";
-  url.password = "";
-  url.search = "";
-  const sanitized = url.toString();
+  const sanitized = redactUrlCredentials(url);
   return sanitized;
 };
 

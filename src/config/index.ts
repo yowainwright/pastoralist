@@ -545,6 +545,18 @@ const mergeOptionsWithConfig = (
   return optionsWithConfig;
 };
 
+const resolveStandaloneNativeManifest = (root: string): string | undefined => {
+  const cargo = resolve(root, "Cargo.toml");
+  if (existsSync(cargo)) return cargo;
+  const hasGo = existsSync(resolve(root, "go.work")) || existsSync(resolve(root, "go.mod"));
+  if (hasGo) {
+    throw new Error(
+      "Go tracking requires an explicit manifest. Use --path go.work for a workspace or --path go.mod for a module.",
+    );
+  }
+  return undefined;
+};
+
 const resolveCliManifestPath = (options: Options): string => {
   if (options.path) {
     const path = resolvePathFromRoot(options.path, options.root);
@@ -558,11 +570,9 @@ const resolveCliManifestPath = (options: Options): string => {
     throw new Error(
       "Multiple ecosystems detected; select --path pyproject.toml or --path package.json",
     );
-  const canSelectCargo = !python && !hasJavaScriptManifest;
-  const cargo = resolve(root, "Cargo.toml");
-  const useCargo = canSelectCargo && existsSync(cargo);
-  if (useCargo) return cargo;
-  const path = python ?? resolvePathFromRoot("package.json", options.root);
+  const canSelectNative = !python && !hasJavaScriptManifest;
+  const native = canSelectNative ? resolveStandaloneNativeManifest(root) : undefined;
+  const path = python ?? native ?? resolvePathFromRoot("package.json", options.root);
   return path;
 };
 

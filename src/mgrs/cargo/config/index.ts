@@ -2,8 +2,10 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, relative, resolve, sep } from "node:path";
 import { parse } from "smol-toml";
-import { isRecord } from "../../../utils";
-import type { CargoDeclaration } from "../../types";
+import { isRecord, redactUrlCredentials } from "../../../utils";
+import type { Appendix, AppendixItem } from "../../../types";
+import type { CargoDeclaration, NativeDeclaration } from "../../types";
+import { nativeDeclarationKey } from "../../utils";
 import { cargoSourceIdentity } from "../utils";
 
 type PatchTarget = string | Record<string, unknown>;
@@ -38,22 +40,111 @@ const patchTable = (value: unknown, file: string): Record<string, unknown> => {
   return value;
 };
 
-const orderedTarget = (value: unknown): unknown => {
+const safeCargoSource = (value: string): string => {
+  const isUrl = /^[a-z][a-z0-9+.-]*:\/\//i.test(value);
+  if (!isUrl) return value;
+  const url = URL.parse(value);
+  if (!url) throw new Error("Invalid Cargo patch URL");
+  const hasCredentials = url.username || url.password || url.search;
+  if (!hasCredentials) return value;
+  const sanitized = redactUrlCredentials(url);
+  return sanitized;
+};
+
+const sanitizePatchTarget = (value: unknown): unknown => {
+  if (typeof value === "string") {
+    const sanitized = safeCargoSource(value);
+    return sanitized;
+  }
   if (Array.isArray(value)) {
-    const ordered = value.map(orderedTarget);
+    const ordered = value.map(sanitizePatchTarget);
     return ordered;
   }
   if (!isRecord(value)) return value;
   const keys = Object.keys(value).toSorted();
-  const entries = keys.map((key) => [key, orderedTarget(value[key])]);
+  const entries = keys.map((key) => [key, sanitizePatchTarget(value[key])]);
   const ordered = Object.fromEntries(entries);
   return ordered;
+};
+
+const serializePatch = (key: string, target: unknown): string => {
+  const safeTarget = sanitizePatchTarget(target);
+  const value = JSON.stringify({ key, target: safeTarget });
+  return value;
+};
+
+const readSavedPatch = (value: string) => {
+  try {
+    const stored: unknown = JSON.parse(value);
+    if (!isRecord(stored)) return undefined;
+    const { key, target } = stored;
+    const valid = typeof key === "string" && Object.hasOwn(stored, "target");
+    if (!valid) return undefined;
+    const patch = { key, target };
+    return patch;
+  } catch {
+    return undefined;
+  }
+};
+
+const redactSavedPatch = (native: NativeDeclaration): NativeDeclaration => {
+  const patch = readSavedPatch(native.value);
+  if (!patch) return native;
+  const scope = safeCargoSource(native.scope);
+  const value = serializePatch(patch.key, patch.target);
+  const unchanged = scope === native.scope && value === native.value;
+  if (unchanged) return native;
+  const redacted = Object.assign({}, native, { scope, value });
+  return redacted;
+};
+
+const mergeMigratedLedger = (legacy: AppendixItem["ledger"], current: AppendixItem["ledger"]) => {
+  if (!legacy) return current;
+  const { addedDate } = legacy;
+  const ledger = Object.assign({}, legacy, current, { addedDate });
+  return ledger;
+};
+
+const mergeMigratedPatch = (
+  legacy: AppendixItem,
+  current: AppendixItem | undefined,
+  root: string,
+): AppendixItem => {
+  if (!current) return legacy;
+  const { native } = current;
+  const currentRoot = native?.root ?? ".";
+  const sameOwner = native?.manager === "cargo" && currentRoot === root;
+  if (!sameOwner)
+    throw new Error(
+      "Redacted Cargo appendix key has another owner. Use a separate appendixSource.",
+    );
+  const ledger = mergeMigratedLedger(legacy.ledger, current.ledger);
+  const item = Object.assign({}, legacy, current, { ledger });
+  return item;
+};
+
+export const migrateCargoAppendix = (appendix: Appendix, root: string): Appendix => {
+  const migrated: Appendix = Object.assign(Object.create(null), appendix);
+  for (const [key, item] of Object.entries(appendix)) {
+    const { native } = item;
+    const owner = native?.root ?? ".";
+    const owned = native?.manager === "cargo" && owner === root;
+    if (!owned) continue;
+    const declaration = redactSavedPatch(native);
+    if (declaration === native) continue;
+    const targetKey = nativeDeclarationKey("cargo", declaration);
+    const redacted = Object.assign({}, item, { native: declaration });
+    delete migrated[key];
+    migrated[targetKey] = mergeMigratedPatch(redacted, migrated[targetKey], root);
+  }
+  return migrated;
 };
 
 const patchEntry = (scope: string, key: string, target: unknown, file: string): PatchEntry => {
   const valid = typeof target === "string" || isRecord(target);
   if (!valid) {
-    throw new Error(`Invalid Cargo patch ${scope}.${key} in ${file}`);
+    const safeScope = safeCargoSource(scope);
+    throw new Error(`Invalid Cargo patch ${safeScope}.${key} in ${file}`);
   }
   const table = isRecord(target) ? target : {};
   const hasReplacement = typeof table.path === "string" || typeof table.git === "string";
@@ -68,14 +159,14 @@ const patchDeclaration = (entry: PatchEntry, source: string): CargoDeclaration =
   const name = table.package ?? key;
   const valid = typeof name === "string" && Boolean(name);
   if (!valid) throw new Error(`Invalid Cargo patch name in ${file}`);
-  const ordered = orderedTarget(target);
-  const value = JSON.stringify({ key, target: ordered });
+  const value = serializePatch(key, target);
+  const safeScope = safeCargoSource(scope);
   const declaration: CargoDeclaration = {
     name,
     value,
     kind: "override",
     source,
-    scope,
+    scope: safeScope,
     ecosystem: "Cargo",
   };
   return declaration;

@@ -15,7 +15,7 @@
 [socket-badge]: https://badge.socket.dev/npm/package/pastoralist/latest
 [socket-package]: https://socket.dev/npm/package/pastoralist
 
-Pastoralist shows why each dependency override exists and which packages still need it.
+Pastoralist tracks dependency overrides and patches. The appendix records known dependents and any reason you add.
 
 Pastoralist gives you more control over your project's dependencies by giving you an [override](https://docs.npmjs.com/cli/v11/configuring-npm/package-json/#overrides) appendix.
 
@@ -64,21 +64,26 @@ Learn more [about it](https://jeffry.in/pastoralist/docs/).
 
 ## Quick Start
 
-From your project root:
+Install the CLI.
 
 ```sh
 npm install pastoralist --global
-# or via brew for a non js runtime
+# Or install the standalone binary with Homebrew.
 brew install yowainwright/tap/pastoralist
-# then
-pastoralist
-# for more info run
-pastoralist --help
 ```
 
-From here, pastoralist records what uses your existing overrides.
+Preview tracking from your project root.
 
-See the [setup guide](https://jeffry.in/pastoralist/docs/setup/) for previews, install hooks, and workspaces.
+| Project                 | Preview command                               |
+| ----------------------- | --------------------------------------------- |
+| npm, pnpm, Yarn, or Bun | `pastoralist --dry-run`                       |
+| Go module               | `pastoralist --path go.mod --dry-run`         |
+| Go workspace            | `pastoralist --path go.work --dry-run`        |
+| Rust / Cargo            | `pastoralist --path Cargo.toml --dry-run`     |
+| Python with uv or PDM   | `pastoralist --path pyproject.toml --dry-run` |
+| Maven                   | `pastoralist --path pom.xml --dry-run`        |
+
+Go and Cargo tracking require the native tool on `PATH`. Go reports usage as unknown. Cargo reports usage when it verifies the locked graph offline. See the [setup guide](https://jeffry.in/pastoralist/docs/setup/) for where the appendix is saved and how to select other manifests.
 
 ---
 
@@ -110,10 +115,11 @@ See the [Node.js API reference](https://jeffry.in/pastoralist/docs/api-reference
 
 ## Supported Package Managers
 
-Pastoralist currently supports overrides for the following package managers.
+Pastoralist tracks these override declarations, pins, and sources. JavaScript projects also support security scanning and unused override removal.
 
 | Package manager            | Where Pastoralist reads overrides                                                                      |
 | -------------------------- | ------------------------------------------------------------------------------------------------------ |
+| npm                        | `overrides` in `package.json`                                                                          |
 | pnpm                       | `overrides` in `pnpm-workspace.yaml` (the default for pnpm 11+), or `pnpm.overrides` in `package.json` |
 | yarn                       | `resolutions` in `package.json`                                                                        |
 | bun                        | `overrides` in `package.json`                                                                          |

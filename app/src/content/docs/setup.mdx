@@ -5,14 +5,11 @@ description: "Install Pastoralist and keep your override appendix current"
 
 ## Install
 
-<p id="add-project-setup">From your project root:</p>
+<p id="add-project-setup">Install the Pastoralist CLI.</p>
 
 ```bash
 npm install pastoralist --global
-pastoralist
 ```
-
-Pastoralist records what uses your existing overrides.
 
 ### Project Installation
 
@@ -33,11 +30,24 @@ brew install yowainwright/tap/pastoralist
 
 ## Initialize
 
-<p id="start-read-only">From your project root, preview what Pastoralist would change.</p>
+<p id="start-read-only">From your project root, choose a manifest and preview its appendix.</p>
 
-```bash
-pastoralist doctor
-```
+| Project                 | Preview command                               | Usage evidence                                |
+| ----------------------- | --------------------------------------------- | --------------------------------------------- |
+| npm, pnpm, Yarn, or Bun | `pastoralist doctor`                          | Dependents from the available dependency data |
+| Go module               | `pastoralist --path go.mod --dry-run`         | Usage unknown                                 |
+| Go workspace            | `pastoralist --path go.work --dry-run`        | Usage unknown                                 |
+| Rust / Cargo            | `pastoralist --path Cargo.toml --dry-run`     | Locked graph when Cargo verifies it offline   |
+| Python with uv or PDM   | `pastoralist --path pyproject.toml --dry-run` | Lockfile snapshot when available              |
+| Maven                   | `pastoralist --path pom.xml --dry-run`        | Matching direct dependencies                  |
+
+Go previews require `go` on `PATH`. Cargo previews require `cargo` on `PATH` and
+the workspace root or standalone crate's `Cargo.toml`.
+
+Omit `--dry-run` to save an appendix for the selected manifest. Go and Cargo save
+to `.pastoralistrc` by default. Set `appendixSource` when npm or Python uses the
+same config directory. See the [package-manager reference](/docs/api-reference/#other-package-managers)
+for the supported declarations and other Python inputs.
 
 Guided setup is optional. Use it to configure workspaces and security checks.
 
@@ -81,7 +91,7 @@ pastoralist --dry-run --summary # Adds a summary of the proposed changes.
 pastoralist --dry-run --quiet --checkSecurity --strict # Exits with an error if the security scan fails or finds vulnerabilities.
 ```
 
-Preview unused override removal before applying it:
+JavaScript projects support unused override removal. Preview the changes before applying them.
 
 ```bash
 pastoralist --remove-unused --dry-run

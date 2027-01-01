@@ -1482,7 +1482,7 @@ The report shows one override and no unused entries. updated is false because th
 > Default: auto-detect the project manifest
 
 Select `package.json`, a supported Python manifest, a requirements file, Conda pins,
-`pom.xml`, `go.mod`, or `go.work`. Maven and Go require an explicit path. If the directory contains both
+`Cargo.toml`, `pom.xml`, `go.mod`, or `go.work`. Maven and Go require an explicit path. If the directory contains both
 a JavaScript project and a Python project, pass the path to the one you want to track.
 If uv and PDM both claim the Python manifest, Pastoralist reports an ambiguity before writing.
 
@@ -2362,6 +2362,29 @@ the scan also rejects conflicts between member replacements for the same selecto
 
 Dependency usage is marked unknown because Pastoralist reads declarations
 without resolving the Go module graph. Go support covers tracking.
+
+### Rust / Cargo
+
+```bash
+pastoralist
+pastoralist --path Cargo.toml
+```
+
+Install Cargo and put `cargo` on `PATH`. Run from a standalone crate or select
+the workspace root `Cargo.toml`. In a mixed project, select Cargo explicitly and
+set `appendixSource` when npm or Python uses the same config directory.
+
+The appendix records effective `[patch]` entries from the root manifest and the
+Cargo configuration loaded from the workspace root. Each entry includes its crate,
+patch alias, patched registry or Git source, replacement, and declaring file.
+Config entries take precedence over matching manifest entries.
+
+Pastoralist checks usage with `cargo metadata --locked --offline --all-features`.
+Usage reflects the locked graph across features and targets. When the lockfile
+is missing or Cargo cannot verify the graph offline, the appendix keeps the
+effective patch and shows usage as unknown. Inspection uses the installed
+compiler. Config files with an `[env]` table leave usage unknown, and projects
+that select a Rustup toolchain by path are rejected. Cargo support covers tracking.
 
 ## Examples
 

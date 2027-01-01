@@ -127,14 +127,11 @@ Or try a sandbox:
 
 ## Install
 
-<p id="add-project-setup">From your project root:</p>
+<p id="add-project-setup">Install the Pastoralist CLI.</p>
 
 ```bash
 npm install pastoralist --global
-pastoralist
 ```
-
-Pastoralist records what uses your existing overrides.
 
 ### Project Installation
 
@@ -155,11 +152,24 @@ brew install yowainwright/tap/pastoralist
 
 ## Initialize
 
-<p id="start-read-only">From your project root, preview what Pastoralist would change.</p>
+<p id="start-read-only">From your project root, choose a manifest and preview its appendix.</p>
 
-```bash
-pastoralist doctor
-```
+| Project                 | Preview command                               | Usage evidence                                |
+| ----------------------- | --------------------------------------------- | --------------------------------------------- |
+| npm, pnpm, Yarn, or Bun | `pastoralist doctor`                          | Dependents from the available dependency data |
+| Go module               | `pastoralist --path go.mod --dry-run`         | Usage unknown                                 |
+| Go workspace            | `pastoralist --path go.work --dry-run`        | Usage unknown                                 |
+| Rust / Cargo            | `pastoralist --path Cargo.toml --dry-run`     | Locked graph when Cargo verifies it offline   |
+| Python with uv or PDM   | `pastoralist --path pyproject.toml --dry-run` | Lockfile snapshot when available              |
+| Maven                   | `pastoralist --path pom.xml --dry-run`        | Matching direct dependencies                  |
+
+Go previews require `go` on `PATH`. Cargo previews require `cargo` on `PATH` and
+the workspace root or standalone crate's `Cargo.toml`.
+
+Omit `--dry-run` to save an appendix for the selected manifest. Go and Cargo save
+to `.pastoralistrc` by default. Set `appendixSource` when npm or Python uses the
+same config directory. See the [package-manager reference](/docs/api-reference/#other-package-managers)
+for the supported declarations and other Python inputs.
 
 Guided setup is optional. Use it to configure workspaces and security checks.
 
@@ -203,7 +213,7 @@ pastoralist --dry-run --summary # Adds a summary of the proposed changes.
 pastoralist --dry-run --quiet --checkSecurity --strict # Exits with an error if the security scan fails or finds vulnerabilities.
 ```
 
-Preview unused override removal before applying it:
+JavaScript projects support unused override removal. Preview the changes before applying them.
 
 ```bash
 pastoralist --remove-unused --dry-run
@@ -2344,8 +2354,8 @@ security checks, fixes, best-case selection and removal remain unsupported.
 ### Go Modules
 
 ```bash
-pastoralist --path go.mod
-pastoralist --path go.work
+pastoralist --path go.mod --dry-run
+pastoralist --path go.work --dry-run
 ```
 
 Install Go and put `go` on `PATH`. Pastoralist reads `replace` directives offline
@@ -2356,18 +2366,18 @@ config directory.
 Selecting `go.mod` tracks that module's replacements. Selecting `go.work`
 includes the modules listed by `use` and applies workspace precedence.
 Each entry records the declaring file, the original module and optional
-version, and the replacement path or module version. A missing or out-of-root
-member stops the scan before saving. For modules without a workspace replacement,
-the scan also rejects conflicts between member replacements for the same selector.
+version, and the replacement path or module version. Missing members, members
+outside the project root, and duplicate module names stop the scan before saving.
+The scan also rejects conflicts between member replacements for the same selector
+when the workspace has no replacement for that module.
 
-Dependency usage is marked unknown because Pastoralist reads declarations
-without resolving the Go module graph. Go support covers tracking.
+Go support covers declaration tracking. The CLI reports dependency usage as
+unknown in text output and in the JSON `nativeCapability` message.
 
 ### Rust / Cargo
 
 ```bash
-pastoralist
-pastoralist --path Cargo.toml
+pastoralist --path Cargo.toml --dry-run
 ```
 
 Install Cargo and put `cargo` on `PATH`. Run from a standalone crate or select
@@ -2377,7 +2387,8 @@ set `appendixSource` when npm or Python uses the same config directory.
 The appendix records effective `[patch]` entries from the root manifest and the
 Cargo configuration loaded from the workspace root. Each entry includes its crate,
 patch alias, patched registry or Git source, replacement, and declaring file.
-Config entries take precedence over matching manifest entries.
+Config entries take precedence over matching manifest entries. Pastoralist redacts
+URL credentials and query strings in CLI output and saved tracking entries.
 
 Pastoralist checks usage with `cargo metadata --locked --offline --all-features`.
 Usage reflects the locked graph across features and targets. When the lockfile
